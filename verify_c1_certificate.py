@@ -630,8 +630,8 @@ def verify_certificate(cert_path: str, claimed_bound: Optional[str] = None, work
             else:
                 n_opt += 1
                 min_L = min(min_L, L_cert)
-                worst_r = max(worst_r, r_up)
-                worst_pen = max(worst_pen, pen_up)
+            worst_r = max(worst_r, r_up)
+            worst_pen = max(worst_pen, pen_up)
             min_nn_margin = min(min_nn_margin, m_nn)
             min_soc_margin = min(min_soc_margin, m_soc)
             min_psd_margin = min(min_psd_margin, m_psd)

@@ -982,9 +982,9 @@ int main(int argc, char** argv) {
             } else {
                 n_opt += 1;
                 min_L = std::min(min_L, L_iv.lo);
-                worst_r = std::max(worst_r, r_up);
-                worst_pen = std::max(worst_pen, pen_iv.hi);
             }
+            worst_r = std::max(worst_r, r_up);
+            worst_pen = std::max(worst_pen, pen_iv.hi);
         } catch (const std::exception& e) {
             #pragma omp critical
             { if (err_msg.empty()) err_msg = e.what(); }
@@ -996,6 +996,11 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    // The Sidon conversion and fixed-decimal output require a positive finite bound.
+    if (!(std::isfinite(min_L) && min_L > 0.0 && min_L <= 2.0)) {
+        std::cerr << "VERIFICATION FAILED: lower bound outside (0, 2]\n";
+        return 1;
+    }
     double sigma_up = up_sqrt(up_div(2.0, min_L));
     double dt = omp_get_wtime() - t0;
 
@@ -1029,10 +1034,28 @@ int main(int argc, char** argv) {
         std::cerr << "Invalid rational claim string: " << claim_str << "\n";
         return 1;
     }
-    Ival claim_iv = Ival::from_frac(c_num, c_den);
-    if (!(min_L >= claim_iv.hi)) {
-        std::cerr << "Certified bound " << min_L << " < exact claim " << claim_str
-                  << " (claim_hi=" << claim_iv.hi << ")!\n";
+    // Split the binary64 bound into integer and fractional parts, then compare
+    // the binary digits with exact long division of the decimal rational.
+    auto meets_claim = [](double bound, int64_t num, int64_t den) {
+        if (!std::isfinite(bound) || bound < 0.0) return false;
+        if (bound >= 0x1p63) return true;
+        const int64_t whole = static_cast<int64_t>(bound);
+        if (whole != num / den) return whole > num / den;
+        double fraction = bound - static_cast<double>(whole);
+        uint64_t remainder = num % den;
+        const uint64_t divisor = den;
+        while (fraction > 0.0 && remainder != 0) {
+            fraction *= 2.0;
+            remainder *= 2;
+            const bool binary_digit = fraction >= 1.0;
+            const bool rational_digit = remainder >= divisor;
+            if (binary_digit != rational_digit) return binary_digit;
+            if (binary_digit) { fraction -= 1.0; remainder -= divisor; }
+        }
+        return remainder == 0;
+    };
+    if (!meets_claim(min_L, c_num, c_den)) {
+        std::cerr << "Certified bound " << min_L << " < exact claim " << claim_str << "!\n";
         return 1;
     }
     std::printf("  Claim check C_1a >= %s : PASSED!\n", claim_str.c_str());

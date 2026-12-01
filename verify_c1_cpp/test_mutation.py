@@ -1,12 +1,4 @@
-"""
-Negative / Fault-Injection Mutation Audit for Both Independent C_1a Verifiers.
-
-Injects 7 distinct adversarial corruptions (M1..M7) into the certificate and verifies that
-BOTH:
-  1. C++20 hardware directed-rounding verifier (`verify_c1_cpp/verify_c1.exe` or binary), and
-  2. Standalone 50-digit `mpmath.iv` Python verifier (`verify_c1_certificate.py`, even under `python -O`)
-reject every single mutation cleanly (7/7 rejected).
-"""
+"""Exercise eight certificate faults through the C++ CLI and Python leaf/CLI checks."""
 
 import os
 import sys
@@ -160,7 +152,7 @@ def main():
 
             # 1) C++20 verifier check (full tree)
             r_cpp = subprocess.run([cpp_exe, bin_path, "1.36028952297"], capture_output=True, text=True)
-            _check(r_cpp.returncode != 0, f"C++ verifier FAILED to reject {name}!")
+            _check(r_cpp.returncode == 1 and ("VERIFICATION FAILED:" in r_cpp.stderr or "< exact claim" in r_cpp.stderr), f"C++ verifier FAILED to reject {name}!")
 
             # 2) Python 50-digit mpmath.iv verifier check (explicitly tested with `-O`!)
             if kind == "tree":
@@ -171,7 +163,7 @@ def main():
                     [sys.executable, "-O", os.path.join(_ROOT, "verify_c1_certificate.py"), pkl_mut, "--claim", "1.36028952297", "--workers", "2"],
                     capture_output=True, text=True,
                 )
-                _check(r_py.returncode != 0, f"Python (-O) verifier FAILED to reject {name}!")
+                _check(r_py.returncode == 1 and "VerificationError:" in r_py.stderr, f"Python (-O) verifier FAILED to reject {name}!")
                 py_reason = "VerificationError in python -O"
             else:
                 o_lf, i_lf = first_leaves(mut_payload["tree"])
@@ -189,7 +181,7 @@ def main():
                     py_reason = ""
                     try:
                         pyv._verify_leaf_worker((0, target_lf))
-                    except Exception as exc:
+                    except (pyv.VerificationError, pyv.np.linalg.LinAlgError) as exc:
                         raised = True
                         py_reason = f"{type(exc).__name__}: {str(exc).splitlines()[0]}"
                     _check(raised, f"Python verifier FAILED to reject {name}!")
@@ -205,13 +197,13 @@ def main():
         with open(trunc_bin, "wb") as bf:
             bf.write(raw_bin[:-1])
         r_trunc_cpp = subprocess.run([cpp_exe, trunc_bin, "1.36028952297"], capture_output=True, text=True)
-        _check(r_trunc_cpp.returncode != 0, "C++ verifier FAILED to reject 1-byte truncated binary!")
+        _check(r_trunc_cpp.returncode == 1 and "Truncated" in r_trunc_cpp.stderr, "C++ verifier FAILED to reject 1-byte truncated binary!")
 
         trail_bin = os.path.join(tmpdir, "M8_trail.bin")
         with open(trail_bin, "wb") as bf:
             bf.write(raw_bin + b"\x00")
         r_trail_cpp = subprocess.run([cpp_exe, trail_bin, "1.36028952297"], capture_output=True, text=True)
-        _check(r_trail_cpp.returncode != 0, "C++ verifier FAILED to reject trailing-byte binary!")
+        _check(r_trail_cpp.returncode == 1 and "trailing bytes" in r_trail_cpp.stderr, "C++ verifier FAILED to reject trailing-byte binary!")
 
         with open(cert_pkl, "rb") as gf:
             raw_gz = gf.read()
@@ -222,7 +214,7 @@ def main():
             [sys.executable, "-O", os.path.join(_ROOT, "verify_c1_certificate.py"), trunc_gz, "--claim", "1.36028952297", "--workers", "2"],
             capture_output=True, text=True,
         )
-        _check(r_trunc_py.returncode != 0, "Python (-O) verifier FAILED to reject 1-byte truncated .pkl.gz!")
+        _check(r_trunc_py.returncode == 1 and "EOFError:" in r_trunc_py.stderr, "Python (-O) verifier FAILED to reject 1-byte truncated .pkl.gz!")
         cpp_m8_err = (r_trunc_cpp.stderr or r_trunc_cpp.stdout).strip().splitlines()[-1]
         py_m8_err = (r_trunc_py.stderr or r_trunc_py.stdout).strip().splitlines()[-1]
         print(

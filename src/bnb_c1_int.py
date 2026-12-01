@@ -103,8 +103,7 @@ def serialize_tree(node: BnBNode) -> Dict[str, Any]:
 def choose_split_coord(box: Dict[int, Tuple[Fraction, Fraction]], branch_k: List[int], gaps_b: Dict[int, float]) -> int:
     """
     Adaptive rank-1 gap heuristic: score each coordinate k by
-    (z_k - b_k^2) + 0.05 * width_k^2, so coordinates with genuine rank-1 relaxation gaps
-    are prioritized while avoiding infinite splitting on zero-width coordinates.
+    (z_k - b_k^2) + 0.02 * width_k^2, favoring larger rank-1 gaps and, all else equal, wider intervals.
     """
     best_k = branch_k[0]
     best_score = -1.0
@@ -214,6 +213,8 @@ def run_bnb(
         min_leaf_bound = float("inf")
 
     n_solved = 0
+    depth_limited = 0
+    depth_limited_bound = float("inf")
     worst_open_bound = float("inf")
     sample_open_gaps: Optional[Tuple[float, Any, Any]] = None
 
@@ -264,13 +265,13 @@ def run_bnb(
                     worst_open_bound = min(worst_open_bound, dsafe)
                     if sample_open_gaps is None or dsafe < sample_open_gaps[0]:
                         sample_open_gaps = (dsafe, gb, ga)
-                    if nd.tier_idx + 1 < len(tiers) and nd.depth >= escalate_depth:
+                    if nd.tier_idx + 1 < len(tiers) and nd.depth >= min(escalate_depth, max_depth):
                         nd.tier_idx += 1
                         best_open_vals[nd.node_id] = dsafe
                         frontier.append(nd)
                     elif nd.depth >= max_depth:
-                        best_open_vals[nd.node_id] = dsafe
-                        frontier.append(nd)
+                        depth_limited += 1
+                        depth_limited_bound = min(depth_limited_bound, dsafe)
                     else:
                         sk = choose_split_coord(nd.box, branch_k, gb)
                         lo, hi = nd.box[sk]
@@ -290,18 +291,20 @@ def run_bnb(
             if now - last_print >= 5.0 or not frontier or n_solved >= max_nodes or (now - t_start) > time_limit:
                 last_print = now
                 dt_tot = now - t_start
-                min_parent = min([best_open_vals.get(nd.node_id, 0.0) for nd in frontier], default=min_leaf_bound)
+                min_parent = min((best_open_vals.get(nd.node_id, 0.0) for nd in frontier), default=float("inf"))
+                min_parent = min(min_parent, depth_limited_bound) if frontier or depth_limited else min_leaf_bound
                 print(
                     f"  [target={target:.4f}] solved={n_solved}, leaves={len(leaves)} (opt={n_opt_leaves}, inf={n_inf_leaves}), "
-                    f"open={len(frontier)}, min_leaf={min_leaf_bound:.6f}, min_open={min_parent:.6f}, elapsed={dt_tot:.1f}s",
+                    f"open={len(frontier) + depth_limited} (depth_limited={depth_limited}), min_leaf={min_leaf_bound:.6f}, min_open={min_parent:.6f}, elapsed={dt_tot:.1f}s",
                     flush=True,
                 )
 
     dt_tot = time.time() - t_start
-    completed = (len(frontier) == 0)
+    n_open = len(frontier) + depth_limited
+    completed = (n_open == 0)
     print(
         f"=== BnB finished target={target:.4f}: completed={completed}, leaves={len(leaves)} "
-        f"(opt={n_opt_leaves}, inf={n_inf_leaves}), open={len(frontier)}, solved={n_solved}, "
+        f"(opt={n_opt_leaves}, inf={n_inf_leaves}), open={n_open} (depth_limited={depth_limited}), solved={n_solved}, "
         f"min_leaf={min_leaf_bound:.6f}, time={dt_tot:.1f}s ===",
         flush=True,
     )
@@ -327,7 +330,7 @@ def run_bnb(
     return {
         "completed": completed,
         "leaves": len(leaves),
-        "open": len(frontier),
+        "open": n_open,
         "solved": n_solved,
         "min_leaf": min_leaf_bound,
         "time": dt_tot,

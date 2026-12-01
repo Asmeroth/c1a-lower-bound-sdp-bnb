@@ -1,10 +1,9 @@
 """
-Layer 3: Adversarial Red-Team Counterexample Search for C_1 >= 1.3602220425.
+Adversarial red-team diagnostics for the C_1a lower-bound certificate.
 
 Tests 500+ diverse densities plus SciPy adversarial optimization (global minimization,
-15 tightest optimal leaves, and 30 Farkas-infeasible leaves) against exact analytical
-piecewise-constant moments, the exact assembled sparse CSC conic constraints A*x + s = b,
-and the certified 1,078-leaf binary tree in certificates/c1_cert.pkl.gz.
+leaves selected by tree depth and stored generator scores). All sample moments,
+CSC residuals and eigenvalues are evaluated in float64.
 """
 
 import os
@@ -45,10 +44,8 @@ from test_c1_sdp import build_env_matrices
 
 class ExactDensityEvaluator:
     """
-    Exact evaluator for piecewise-constant f >= 0 on [-1/4, 1/4] over N_FINE = 384 bins
-    (dividing both d=48 and d=64 exactly).
-    For piecewise-constant f, f*f is piecewise-linear on breakpoints -1/2 + m/(2*N_FINE),
-    so max_{-1/2 <= t <= 1/2} (f*f)(t) and all Fourier integrals a_k, b_k are EXACT.
+    Evaluate analytic cell integrals and the piecewise-linear convolution at its
+    breakpoints using float64. The fine grid aligns with the model cells.
     """
 
     def __init__(self, K: int = 20, N_fine: int = 384):
@@ -56,7 +53,7 @@ class ExactDensityEvaluator:
         self.K = K
         self.N_fine = N_fine
         self.edges = np.linspace(-0.25, 0.25, N_fine + 1)
-        self.dx = float(self.edges[1] - self.edges[0])
+        self.dx = 0.5 / N_fine
         self.centers = 0.5 * (self.edges[:-1] + self.edges[1:])
 
         self.cos_int = np.zeros((K, N_fine), dtype=np.float64)
@@ -96,10 +93,12 @@ def route_to_leaf(tree: Dict[str, Any], b: np.ndarray) -> Dict[str, Any]:
     return nd
 
 
-def all_leaves(nd: Dict[str, Any]) -> List[Dict[str, Any]]:
+def leaves_with_depth(nd: Dict[str, Any], depth: int = 0):
     if nd["type"] == "leaf":
-        return [nd]
-    return all_leaves(nd["left"]) + all_leaves(nd["right"])
+        yield nd, depth
+    else:
+        yield from leaves_with_depth(nd["left"], depth + 1)
+        yield from leaves_with_depth(nd["right"], depth + 1)
 
 
 def box_dist_sq(b: np.ndarray, box: Dict[int, Tuple[Fraction, Fraction]]) -> float:
@@ -124,9 +123,8 @@ def check_exact_conic_residual(
     box_b: Dict[int, Tuple[Fraction, Fraction]],
 ) -> Tuple[float, float]:
     """
-    Assemble the EXACT sparse CSC conic constraints A*x + s = b for `box_b`, populate x
-    from exact analytical moments (with Omega = min(omega, 2.0) when checking relaxation),
-    and check non-Omega constraints + PSD cones. When omega <= 2.0, checks FULL A*x <=_K b.
+    Evaluate CSC residuals and PSD eigenvalues in float64 for the supplied model.
+    When omega > 2, omit only the violated 2 - Omega row.
     """
     K = mdl.K
     d = mdl.d
@@ -293,11 +291,11 @@ def exact_cell_masses(h_vals: np.ndarray, d: int) -> np.ndarray:
 
 
 def check_b2026_extremal_witness(
-    tree: Dict[str, Any], branch_k: List[int], models: Dict[int, C1IntConicModel]
+    tree: Dict[str, Any], max_k: int
 ) -> None:
     """
-    Download and verify the published 262,144-step [B2026] near-extremal upper-bound witness
-    (exact ||f*f||_inf = 1.5026648295...) against our exact CSC constraints and leaf certificate.
+    Compare a float64 replay of the published [B2026] witness with its exact
+    reference peak, the routed leaf model, and its stored generator estimate.
     """
     url = "https://raw.githubusercontent.com/jblack874/c1a-n262144/a8bf926/certificate/C1_262144_values.json"
     print(f"\n[B2026 Replay] Downloading 262,144-step witness from {url}...", flush=True)
@@ -309,8 +307,13 @@ def check_b2026_extremal_witness(
     h = arr / (np.sum(arr) * dx)
     omega = float(np.max(fftconvolve(h, h, mode="full") * dx))
 
+    reference_peak = Fraction(735013052674165058348112707747577856,
+                              489139719162107651610797699158672969)
+    if n_bins != 262144 or not math.isclose(omega, float(reference_peak), rel_tol=0, abs_tol=1e-12):
+        raise ValueError(f"[B2026] Unexpected witness size or FFT peak: N={n_bins}, Omega={omega!r}")
+
     edges = np.linspace(-0.25, 0.25, n_bins + 1)
-    K_max = max(models.keys())
+    K_max = max_k
     a = np.zeros(K_max, dtype=np.float64)
     b = np.zeros(K_max, dtype=np.float64)
     for k in range(1, K_max + 1):
@@ -326,7 +329,7 @@ def check_b2026_extremal_witness(
     lf = route_to_leaf(tree, b)
     assert lf.get("leaf_type") != "infeasible", "Extremal witness landed in Farkas-infeasible leaf!"
     margin = omega - float(lf["dual_safe"])
-    assert margin > 0.0, f"[B2026] Lower bound breach: Omega={omega:.10f} <= L_cert={lf['dual_safe']:.10f}"
+    assert margin > 0.0, f"[B2026] Lower bound breach: Omega={omega:.10f} <= generator_estimate={lf['dual_safe']:.10f}"
 
     tcfg = lf["tier"]
     mdl = C1IntConicModel(
@@ -391,9 +394,10 @@ def check_b2026_extremal_witness(
 
     s_dot_z = float(s @ lf["z_proj"])
     assert max_viol < 1e-11 and min_eig > -1e-11 and s_dot_z >= -1e-12
-    print(f"  [B2026 Replay] N={n_bins}, Omega={omega:.10f}, leaf=(K={Kc}, d={dc}), "
-          f"L_cert={lf['dual_safe']:.10f}, margin=+{margin:.10f}")
-    print(f"  [B2026 Replay] max_viol={max_viol:.3e}, min_eig={min_eig:+.3e}, s^T z_cert={s_dot_z:+.6e} PASSED!", flush=True)
+    print(f"  [B2026 Replay] published exact Omega={reference_peak}")
+    print(f"  [B2026 Replay] N={n_bins}, float64 FFT Omega={omega:.15f}, leaf=(K={Kc}, d={dc}), "
+          f"generator_estimate={lf['dual_safe']:.10f}, Omega-estimate={margin:+.10f}")
+    print(f"  [B2026 Replay, float64] max_viol={max_viol:.3e}, min_eig={min_eig:+.3e}, s^T z_cert={s_dot_z:+.6e} PASSED!", flush=True)
 
 
 def main():
@@ -407,22 +411,32 @@ def main():
         payload = pickle.load(f)
     tree = payload["tree"]
     branch_k = payload["branch_k"]
-    leaves = all_leaves(tree)
+    leaf_depths = list(leaves_with_depth(tree))
+    leaves = [lf for lf, _ in leaf_depths]
+    depths = {id(lf): depth for lf, depth in leaf_depths}
     opt_leaves = [lf for lf in leaves if lf.get("leaf_type") != "infeasible"]
     inf_leaves = [lf for lf in leaves if lf.get("leaf_type") == "infeasible"]
     print(f"Loaded certificate: {len(leaves)} leaves (opt={len(opt_leaves)}, inf={len(inf_leaves)}), branch_k={branch_k}", flush=True)
 
-    ev = ExactDensityEvaluator(K=20, N_fine=384)
+    max_k = max(lf["tier"]["K"] for lf in leaves)
+    ev = ExactDensityEvaluator(K=max_k, N_fine=384)
     # Sanity check exact f_0 = 2 * 1_{[-1/4, 1/4]} -> Omega == 2.0 exactly
     h0, om0, _, _ = ev.normalize_density(np.ones(ev.N_fine))
     assert abs(om0 - 2.0) < 1e-13, f"Expected f0 Omega=2.0, got {om0}"
 
-    mdl16 = C1IntConicModel(K=16, d=48, K_f=16, use_var2=True, use_Th=True, L_b=7, use_Mb_core=True, branch_k=branch_k)
-    mdl20 = C1IntConicModel(K=20, d=64, K_f=20, use_var2=True, use_Th=True, L_b=7, use_Mb_core=True, branch_k=branch_k)
-    models = {16: mdl16, 20: mdl20}
+    model_cache = {}
+    # Counters and residual extrema for each float64 admissibility class.
+    csc_stats = {ok: {"samples": 0, "checked": 0, "violation": 0.0, "eigenvalue": math.inf}
+                 for ok in (True, False)}
 
-    worst_viol = 0.0
-    worst_eig = 1e9
+    def report_csc():
+        for ok, label in [(True, "Omega<=2, full system"), (False, "Omega>2, cap row omitted")]:
+            stats = csc_stats[ok]
+            print(f"  [float64 CSC, {label}] samples={stats['samples']}, checked={stats['checked']}", end="")
+            if stats["checked"]:
+                print(f", max scalar/SOC violation={stats['violation']:.3e}, min PSD eigenvalue={stats['eigenvalue']:+.3e}", end="")
+            print()
+
     min_opt_margin = 1e9
     min_omega_seen = 1e9
     min_omega_name = ""
@@ -432,7 +446,7 @@ def main():
     opt_leaf_hits = set()
 
     def audit_candidate(name: str, raw_h: np.ndarray, check_full_csc: bool = True):
-        nonlocal worst_viol, worst_eig, min_opt_margin, min_omega_seen, min_omega_name
+        nonlocal min_opt_margin, min_omega_seen, min_omega_name
         nonlocal farkas_admissible_hits, farkas_best_dist_admissible, checked_count
         h, omega, a, b = ev.normalize_density(raw_h)
         checked_count += 1
@@ -441,12 +455,17 @@ def main():
             min_omega_name = name
 
         lf = route_to_leaf(tree, b)
-        K_lf = lf["tier"]["K"]
-        mdl = models[K_lf]
+        stats = csc_stats[omega <= 2.0]
+        stats["samples"] += 1
         if check_full_csc:
-            viol, meig = check_exact_conic_residual(ev, h, omega, a, b, mdl, lf["box"])
-            worst_viol = max(worst_viol, viol)
-            worst_eig = min(worst_eig, meig)
+            cfg = lf["tier"]
+            key = tuple(sorted((k, tuple(v) if k == "branch_k" else v) for k, v in cfg.items()))
+            if key not in model_cache:
+                model_cache[key] = C1IntConicModel(**cfg)
+            viol, meig = check_exact_conic_residual(ev, h, omega, a, b, model_cache[key], lf["box"])
+            stats["checked"] += 1
+            stats["violation"] = max(stats["violation"], viol)
+            stats["eigenvalue"] = min(stats["eigenvalue"], meig)
             assert viol < 1e-11 and meig > -1e-11, f"Primal soundness failed on {name}: viol={viol}, eig={meig}"
 
         if lf.get("leaf_type") == "infeasible":
@@ -457,7 +476,7 @@ def main():
             opt_leaf_hits.add(id(lf))
             margin = omega - float(lf["dual_safe"])
             min_opt_margin = min(min_opt_margin, margin)
-            assert margin >= -1e-12, f"Lower bound breach on {name}: Omega={omega:.10f} < L_cert={lf['dual_safe']:.10f}"
+            assert margin >= -1e-12, f"Lower bound breach on {name}: Omega={omega:.10f} < generator_estimate={lf['dual_safe']:.10f}"
         return omega, a, b, lf
 
     # --- Suite A: 520 diverse analytical densities ---
@@ -466,7 +485,8 @@ def main():
         # Full CSC check on all named extremes + every 4th random density, fast bound check on all
         audit_candidate(name, raw, check_full_csc=(i < 130 or i % 4 == 0))
     print(f"[Suite A] Audited {len(suite_a)} diverse densities: min_omega={min_omega_seen:.6f} ({min_omega_name}), "
-          f"min_opt_margin=+{min_opt_margin:.6f}, worst_viol={worst_viol:.2e}, min_eig={worst_eig:+.2e}", flush=True)
+          f"min_Omega_minus_generator_estimate={min_opt_margin:+.6f}", flush=True)
+    report_csc()
 
     # --- Suite B1: Global adversarial minimization over M=48 / M=64 bins ---
     rng = np.random.default_rng(777)
@@ -481,7 +501,7 @@ def main():
         h_adv = optimize_weights(ev, n_opt, lambda om, a, b: om, base_logits, maxiter=40)
         om_adv, _, _, _ = audit_candidate(f"global_opt_{r}", h_adv, check_full_csc=True)
     print(f"[Suite B1] 8 global adversarial minimizations done: global min_omega={min_omega_seen:.6f} ({min_omega_name}), "
-          f"min_opt_margin=+{min_opt_margin:.6f}", flush=True)
+          f"min_Omega_minus_generator_estimate={min_opt_margin:+.6f}", flush=True)
 
     # --- Suite B2: Targeted attack on the 15 tightest optimal leaves ---
     tightest_opt = sorted(opt_leaves, key=lambda lf: lf["dual_safe"])[:15]
@@ -496,13 +516,13 @@ def main():
         _, _, b_tgt, lf_land = audit_candidate(f"target_opt_{idx}", h_tgt, check_full_csc=True)
         if id(lf_land) == id(lf) or box_dist_sq(b_tgt, box) < 1e-12:
             tightest_hits += 1
-    print(f"[Suite B2] 15 tightest optimal leaves attacked (min L_cert={tightest_opt[0]['dual_safe']:.10f}): "
-          f"landed_in_target={tightest_hits}/15, min_opt_margin=+{min_opt_margin:.6f}", flush=True)
+    print(f"[Suite B2] {len(tightest_opt)} leaves targeted by lowest generator estimate (min estimate={tightest_opt[0]['dual_safe']:.10f}): "
+          f"within_target_tolerance={tightest_hits}/{len(tightest_opt)}, min_Omega_minus_generator_estimate={min_opt_margin:+.6f}", flush=True)
 
     # --- Suite B3: Targeted attack on 30 Farkas-infeasible leaves ---
     # Pick 15 shallowest (largest volume) + 15 smallest-margin Farkas-infeasible leaves
-    inf_by_depth = sorted(inf_leaves, key=lambda lf: lf.get("depth", 99))[:15]
-    inf_by_margin = sorted(inf_leaves, key=lambda lf: lf.get("farkas_margin", 1e9))[:15]
+    inf_by_depth = sorted(inf_leaves, key=lambda lf: depths[id(lf)])[:15]
+    inf_by_margin = sorted(inf_leaves, key=lambda lf: lf["farkas_margin"])[:15]
     target_inf = []
     seen_ids = set()
     for lf in inf_by_depth + inf_by_margin:
@@ -510,6 +530,8 @@ def main():
             seen_ids.add(id(lf))
             target_inf.append(lf)
 
+    print(f"[Suite B3] {len(target_inf)} distinct targets from {len(inf_by_depth)} shallowest leaves "
+          f"and {len(inf_by_margin)} lowest generator Farkas margin estimates", flush=True)
     for idx, lf in enumerate(target_inf):
         box = lf["box"]
         init48 = rng.normal(0.0, 0.8, size=48)
@@ -522,7 +544,7 @@ def main():
         d2 = box_dist_sq(b_inf, box)
         if om_inf <= 2.0:
             farkas_best_dist_admissible = min(farkas_best_dist_admissible, math.sqrt(d2))
-        if d2 < 1e-12 and om_inf <= 2.0:
+        if d2 == 0.0 and om_inf <= 2.0:
             raise AssertionError(f"Admissible Omega={om_inf} breached Farkas box {idx}!")
 
     dt = time.time() - t0
@@ -530,17 +552,16 @@ def main():
     print(f"  Total candidate densities audited : {checked_count}")
     print(f"  Distinct optimal leaves visited   : {len(opt_leaf_hits)} / {len(opt_leaves)}")
     print(f"  Global min ||f*f||_inf observed   : {min_omega_seen:.10f} ({min_omega_name})")
-    print(f"  Min opt-leaf margin (||f*f||-L)   : +{min_opt_margin:.10f}")
-    print(f"  Worst exact CSC primal violation  : {worst_viol:.3e}")
-    print(f"  Min exact PSD block eigenvalue    : {worst_eig:+.3e}")
-    print(f"  Admissible (<=2) Farkas hits      : {farkas_admissible_hits} / {len(inf_leaves)}")
+    print(f"  Min Omega minus generator estimate: {min_opt_margin:+.10f}")
+    report_csc()
+    print(f"  Admissible (<=2) Farkas hits      : {farkas_admissible_hits} samples (tree has {len(inf_leaves)} Farkas leaves)")
     if farkas_best_dist_admissible < 1e8:
         print(f"  Min L2 dist of <=2 dens to Farkas : {farkas_best_dist_admissible:.6f}")
     else:
         print("  Min L2 dist of <=2 dens to Farkas : N/A (no attacked density achieved ||f*f||_inf <= 2.0)")
     print(f"  Red-Team runtime                  : {dt:.2f}s")
     if args.check_b2026:
-        check_b2026_extremal_witness(tree, branch_k, models)
+        check_b2026_extremal_witness(tree, max_k)
     print("  ALL RED-TEAM CHECKS PASSED!")
 
 
