@@ -128,6 +128,30 @@ python3 -O verify_c1_cpp/test_mutation.py  # mutation checks, including leaf-lev
 python3 src/c1_int_sdp.py                  # 10-function gate + CVXPY cross-check + K_odd regression test
 ```
 
+### Generate a candidate tree from scratch
+
+The [initial release](https://github.com/Asmeroth/c1a-lower-bound-sdp-bnb/blob/e1ef5df/README.md#L125-L126) records two generator runs. The first closed a tree at target `1.34` in the `(K,d)=(16,48)` tier (464 leaves). The second resumed that tree at target `1.36`, allowing escalation to `(20,64)` from depth 24. The released pickle records margin `0.0002` (fixed by the CLI), branch coordinates 1–7, both tiers, 1,078 leaves, and minimum generator estimate `1.3602220326891716`. Worker counts, search budgets and the warm start are documented in the historical commands. Supply all seven coordinates explicitly because the current CLI defaults to six. [Generator](src/bnb_c1_int.py)
+
+Run this Bash block from the repository root. It creates a fresh temporary output directory, verifies that each stage produced a complete tree, exports it and tests the published threshold on the new file. CVXPY is imported by the envelope helper, while Clarabel solves the conic problems.
+
+```bash
+(
+  set -eu
+  python3 -m pip install numpy scipy cvxpy clarabel mpmath
+  run_dir=$(mktemp -d)
+  echo "Generation outputs: $run_dir"
+  python3 src/bnb_c1_int.py --target 1.34 --tiers k16_fast --branch_k 1,2,3,4,5,6,7 --workers 18 --max_nodes 2000 --max_depth 32 --time_limit 900 --save "$run_dir/stage1.pkl.gz"
+  test -s "$run_dir/stage1.pkl.gz"
+  python3 src/bnb_c1_int.py --target 1.36 --resume_cert "$run_dir/stage1.pkl.gz" --tiers k16_fast_k20 --escalate_depth 24 --max_depth 30 --branch_k 1,2,3,4,5,6,7 --workers 18 --max_nodes 3500 --time_limit 1200 --save "$run_dir/stage2.pkl.gz"
+  test -s "$run_dir/stage2.pkl.gz"
+  python3 verify_c1_cpp/export_cert.py "$run_dir/stage2.pkl.gz" "$run_dir/stage2.bin"
+  python3 -O verify_c1_certificate.py "$run_dir/stage2.pkl.gz" --claim 1.36028952297 --workers 16
+  # If built as in Option A, also replay: ./verify_c1_cpp/verify_c1 "$run_dir/stage2.bin" 1.36028952297
+)
+```
+
+The generator saves a tree only for `completed=True` and can exit normally when a budget expires. If it reports open nodes, repeat the incomplete stage with a larger budget. The intermediate tree is generated locally. The solver and BLAS versions, floating-point branching decisions, available time and gzip metadata can affect the resulting tree or bytes. The interval verifier determines which threshold the new tree supports. For reproduction using the original dual vectors and partition, use Options A–C and the release hashes below.
+
 ### Certificate Checksums (`certificates/SHA256SUMS.txt`)
 
 - `c1_cert.pkl.gz`: `5cb53238c9ae6bdb652fbb4409324ce9278ba21a16d1046e394a70b04cb285ec`

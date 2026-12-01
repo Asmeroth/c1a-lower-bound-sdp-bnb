@@ -155,9 +155,9 @@ Let $\lambda_k := 1 - \frac{k}{K+1}$ ($1 \le k \le K$) denote the Fej\'er weight
 \end{proposition}
 
 \begin{proof}
-(1) Under $v_k = (a_k^2+b_k^2)^2 = |\hat{g}(k)|^2$, since $g \ge 0$ and $\int_{-1/2}^{1/2} g = 1$, Parseval's identity on $\R/\Z \cong [-1/2, 1/2]$ yields
+(1) Since $0\le g\le\Omega\le2$ and $\int_{-1/2}^{1/2}g=1$, we have $g\in L^2([-1/2,1/2])$. Under the exact assignment $v_k=|\hat g(k)|^2$, Bessel's inequality for the orthonormal modes $-K,\ldots,K$ gives
 \[
-\Omega \int_{-1/2}^{1/2} g(t)\,dt \ge \int_{-1/2}^{1/2} g(t)^2\,dt = \sum_{k \in \Z} |\hat{g}(k)|^2 = 1 + 2\sum_{k=1}^\infty (a_k^2 + b_k^2)^2 \ge 1 + 2\sum_{k=1}^K v_k.
+1+2\sum_{k=1}^K v_k=\sum_{k=-K}^K|\hat g(k)|^2\le\int_{-1/2}^{1/2}g(t)^2\,dt\le\Omega\int_{-1/2}^{1/2}g(t)\,dt=\Omega.
 \]
 (2) For any $z \in \C^{K+1}$ and $P(t) = \sum_{r=0}^K z_r e^{2\pi i r t}$, because $\supp(g) \subseteq [-1/2, 1/2]$ and $\{e^{2\pi i r t}\}_{r=0}^K$ are orthonormal on $[-1/2, 1/2]$ ($\int_{-1/2}^{1/2} |P(t)|^2\,dt = \|z\|_2^2$),
 \[
@@ -228,7 +228,7 @@ Here $p$ lies in the probability simplex, $0\le\Omega\le2$, $a_1,b_1\in[0,1]$, a
 \item Next take $M_b$, $C_b-M_b[1:,1:]$, $T_f$, $T_\nu$, $T_g$, and $\Omega I-T_g$. Their positivity follows respectively from the moment outer product, sine covariance, and the Gram integrals with weights $f,\cos(2\pi x)f,g,\Omega-g$ on their respective windows. For each Hermitian block $H$ use the real matrix $\left(\begin{smallmatrix}\Re H&-\Im H\\ \Im H&\Re H\end{smallmatrix}\right)$. For every resulting real PSD block of size $n$, enumerate its upper triangle by column, top to diagonal, multiplying each off-diagonal entry by $\sqrt2$. This gives $n(n+1)/2$ rows and preserves the trace inner product.
 \item The last nonnegative block contains the box cuts. For each $j=1,\ldots,7$ with endpoints $\ell_j,h_j$, take $b_j-\ell_j,h_j-b_j,(\ell_j+h_j)b_j-\ell_jh_j-z_j$, the four cuts for $w_j$, then four for each $M_{b,jk}$ with $k=j+1,\ldots,7$. For a product $Z=XY$ on $[l,h]\times[L,H]$ the four slacks are $\epsilon(Z-\gamma Y-\delta X+\gamma\delta)$ with $(\gamma,\delta,\epsilon)=(l,L,1),(h,H,1),(l,H,-1),(h,L,-1)$ in this order. They are nonnegative for the exact products, with factors $(a_j,b_j)$ or $(b_j,b_k)$, respectively. The 133 appended rows consist of $7(3+4)+4\binom72$ slacks.
 \end{enumerate}
-Thus each normalized density yields a feasible point of at least one leaf, with its true objective as the first coordinate.
+Thus each reflection-normalized $f\in\mathcal{F}_{\le2}$ yields a feasible point of at least one leaf, with its true objective $\Omega$ as the first coordinate. For a supported density of unit mass with $\Omega>2$, the claimed lower bound already holds.
 
 \paragraph{Dual array and residual.} In the little-endian \texttt{C1CERT01} export, each leaf records its rational box, leaf type and tier, a generator estimate \texttt{dual\_safe}, and the length and binary64 entries of \texttt{z\_proj}. Write $y$ for that last array, interpreted as exact dyadic numbers. Its entries multiply the slacks above, one per scalar row. The two tiers $(16,48)$ and $(20,64)$ have respectively 2720 and 4024 base rows, hence array lengths 2853 and 4157. The zero-cone multiplier is free. The other slices must lie in the corresponding nonnegative, Lorentz or PSD dual cones, with PSD off-diagonals divided by $\sqrt2$ when reconstructing a matrix. For $c=e_\Omega$ on a lower-bound leaf or $c=0$ on a Farkas leaf, the constant term and residual components are
 \[

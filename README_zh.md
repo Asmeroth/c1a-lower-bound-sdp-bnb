@@ -106,6 +106,30 @@ python3 -O verify_c1_cpp/test_mutation.py  # 故障注入检查，含单叶与�
 python3 src/c1_int_sdp.py                  # 10 函数检验 + CVXPY 交叉验证 + K_odd 越界回归测试
 ```
 
+### 从零生成候选证书树
+
+[初版说明](https://github.com/Asmeroth/c1a-lower-bound-sdp-bnb/blob/e1ef5df/README.md#L125-L126)记录了两次生成命令。第一阶段以 `1.34` 为目标，仅用 `(K,d)=(16,48)` 档，闭合了 464 个叶子。第二阶段从该树续算到 `1.36`，从深度 24 起允许升到 `(20,64)` 档。发布的 pickle 记录了 CLI 固定的裕量 `0.0002`、分支坐标 1–7、两档模型、1,078 个叶子及最小生成器估计 `1.3602220326891716`。进程数、搜索预算和续算方式来自历史命令。当前 CLI 默认只分支六个坐标，生成时应显式给出七个。[生成器](src/bnb_c1_int.py)
+
+从仓库根目录用 Bash 执行以下命令。每次运行都会创建独立的临时输出目录。命令先确认每个阶段都写出了闭合树，再将新树导出并检验发布阈值。生成器调用 Clarabel 求解，其包络函数所在模块还会导入 CVXPY。
+
+```bash
+(
+  set -eu
+  python3 -m pip install numpy scipy cvxpy clarabel mpmath
+  run_dir=$(mktemp -d)
+  echo "Generation outputs: $run_dir"
+  python3 src/bnb_c1_int.py --target 1.34 --tiers k16_fast --branch_k 1,2,3,4,5,6,7 --workers 18 --max_nodes 2000 --max_depth 32 --time_limit 900 --save "$run_dir/stage1.pkl.gz"
+  test -s "$run_dir/stage1.pkl.gz"
+  python3 src/bnb_c1_int.py --target 1.36 --resume_cert "$run_dir/stage1.pkl.gz" --tiers k16_fast_k20 --escalate_depth 24 --max_depth 30 --branch_k 1,2,3,4,5,6,7 --workers 18 --max_nodes 3500 --time_limit 1200 --save "$run_dir/stage2.pkl.gz"
+  test -s "$run_dir/stage2.pkl.gz"
+  python3 verify_c1_cpp/export_cert.py "$run_dir/stage2.pkl.gz" "$run_dir/stage2.bin"
+  python3 -O verify_c1_certificate.py "$run_dir/stage2.pkl.gz" --claim 1.36028952297 --workers 16
+  # 若已按方式一编译，还可以复验：./verify_c1_cpp/verify_c1 "$run_dir/stage2.bin" 1.36028952297
+)
+```
+
+生成器仅在 `completed=True` 时写文件，预算耗尽时也可能正常退出。若还有开放节点，应调大相应预算，重跑未完成的阶段。中间树在本地重建。求解器与 BLAS 版本、浮点分支决策、实际耗时和 gzip 元数据均可能影响树结构或文件字节。新树能支持的数值以区间复验结果为准。若要复核原始分区和对偶向量，请使用方式一至三和下列发布哈希。
+
 ### 证书 SHA-256 校验值（[`certificates/SHA256SUMS.txt`](certificates/SHA256SUMS.txt)）
 
 - `c1_cert.pkl.gz`: `5cb53238c9ae6bdb652fbb4409324ce9278ba21a16d1046e394a70b04cb285ec`
