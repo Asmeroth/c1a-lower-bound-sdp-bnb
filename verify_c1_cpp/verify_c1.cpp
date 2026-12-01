@@ -377,6 +377,12 @@ static void append_psd_herm(std::vector<SparseRow>& rows, int n, const Ival& s2,
 
 static BaseModel build_base_model(int K, int d, int K_f, bool use_var2, bool use_Th, int L_b, bool use_Mb_core,
                                   const Ival& iv_pi, const Ival& iv_s2) {
+    if (!(K >= 4 && d >= 8 && d % 2 == 0 && 2 <= K_f && K_f <= K)) {
+        throw std::runtime_error("Invalid (K, d, K_f) parameters in BaseModel");
+    }
+    if (use_Mb_core && !(1 <= L_b && 2 * L_b <= K)) {
+        throw std::runtime_error("Covariance block C_b requires 1 <= L_b and 2*L_b <= K");
+    }
     BaseModel m;
     m.K = K; m.d = d; m.K_f = K_f; m.use_var2 = use_var2; m.use_Th = use_Th; m.L_b = L_b; m.use_Mb_core = use_Mb_core;
     m.idx_Omega = 0;
@@ -489,6 +495,9 @@ static BaseModel build_base_model(int K, int d, int K_f, bool use_var2, bool use
         m.specs.push_back({3, L_b + 1});
         append_psd_real(m.rows, L_b, iv_s2, [&](int r, int s) {
             int j = r + 1, k = s + 1;
+            if (j + k > K || std::abs(j - k) > K) {
+                throw std::runtime_error("Cb index out of range");
+            }
             std::vector<std::pair<int, Ival>> t;
             if (j == k) t.push_back({-1, half});
             else t.push_back({m.a0 + std::abs(j - k) - 1, half});
@@ -779,13 +788,37 @@ int main(int argc, char** argv) {
     Ival iv_s2 = iv_sqrt(Ival::exact(2.0));
     Ival one = Ival::exact(1.0);
 
+    // Check distinct branch_k and per-leaf order preconditions
+    {
+        std::vector<int32_t> bk_sorted = branch_k;
+        std::sort(bk_sorted.begin(), bk_sorted.end());
+        for (size_t i = 1; i < bk_sorted.size(); ++i) {
+            if (bk_sorted[i] == bk_sorted[i - 1]) {
+                std::cerr << "Duplicate coordinate in branch_k\n"; return 1;
+            }
+        }
+    }
+
     // Prebuild BaseModels for each distinct (K, d, K_f, uv2, uth, L_b, umb)
     std::map<std::vector<int>, BaseModel> base_models;
     for (int lidx : leaf_indices) {
         const CertNode& lf = nodes[lidx];
+        for (int32_t bk_coord : branch_k) {
+            if (!(1 <= bk_coord && bk_coord <= lf.K)) {
+                std::cerr << "VERIFICATION FAILED: branch_k coord out of [1, K]\n"; return 1;
+            }
+            if (lf.use_Mb_core && bk_coord > lf.L_b) {
+                std::cerr << "VERIFICATION FAILED: branch_k coord > L_b\n"; return 1;
+            }
+        }
         std::vector<int> key = {lf.K, lf.d, lf.K_f, lf.use_var2 ? 1 : 0, lf.use_Th ? 1 : 0, lf.L_b, lf.use_Mb_core ? 1 : 0};
         if (base_models.find(key) == base_models.end()) {
-            base_models.emplace(key, build_base_model(lf.K, lf.d, lf.K_f, lf.use_var2, lf.use_Th, lf.L_b, lf.use_Mb_core, iv_pi, iv_s2));
+            try {
+                base_models.emplace(key, build_base_model(lf.K, lf.d, lf.K_f, lf.use_var2, lf.use_Th, lf.L_b, lf.use_Mb_core, iv_pi, iv_s2));
+            } catch (const std::exception& e) {
+                std::cerr << "VERIFICATION FAILED: " << e.what() << "\n";
+                return 1;
+            }
         }
     }
 
@@ -932,10 +965,11 @@ int main(int argc, char** argv) {
     double sigma_up = up_sqrt(up_div(2.0, min_L));
     double dt = omp_get_wtime() - t0;
 
-    // Directed 10-decimal truncation/ceiling directly verified against exact IEEE-754 bounds
+    // Directed 11-decimal truncation (C_1a) and 10-decimal ceiling (sigma) verified against exact IEEE-754 bounds
+    const double scale11 = 1e11;
+    int64_t min_L_q11 = static_cast<int64_t>(std::floor(dn_mul(min_L, scale11))) + 2;
+    while (min_L < up_div(static_cast<double>(min_L_q11), scale11)) --min_L_q11;
     const double scale10 = 1e10;
-    int64_t min_L_q10 = static_cast<int64_t>(std::floor(dn_mul(min_L, scale10))) + 2;
-    while (min_L < up_div(static_cast<double>(min_L_q10), scale10)) --min_L_q10;
     int64_t sigma_q10 = static_cast<int64_t>(std::ceil(up_mul(sigma_up, scale10))) - 2;
     while (dn_div(static_cast<double>(sigma_q10), scale10) < sigma_up) ++sigma_q10;
 
@@ -947,15 +981,15 @@ int main(int argc, char** argv) {
     std::printf("  Min Farkas infeas. margin   : %.3e (> 0)\n", min_farkas);
     std::printf("  Worst dual residual r_hat   : %.3e\n", worst_r);
     std::printf("  Worst total penalty Pi_hat  : %.3e\n", worst_pen);
-    std::printf("  RIGOROUS CERTIFIED C_1a >=  : %lld.%010lld  (raw=%.17g)\n",
-                static_cast<long long>(min_L_q10 / 10000000000LL),
-                static_cast<long long>(min_L_q10 % 10000000000LL), min_L);
+    std::printf("  RIGOROUS CERTIFIED C_1a >=  : %lld.%011lld  (raw=%.17g)\n",
+                static_cast<long long>(min_L_q11 / 100000000000LL),
+                static_cast<long long>(min_L_q11 % 100000000000LL), min_L);
     std::printf("  Implied Sidon upper bound   : sigma <= %lld.%010lld  (raw=%.17g)\n",
                 static_cast<long long>(sigma_q10 / 10000000000LL),
                 static_cast<long long>(sigma_q10 % 10000000000LL), sigma_up);
     std::printf("  Verification wall time      : %.3fs\n", dt);
 
-    const std::string claim_str = (argc >= 3) ? argv[2] : "1.3602895229";
+    const std::string claim_str = (argc >= 3) ? argv[2] : "1.36028952297";
     int64_t c_num = 0, c_den = 1;
     if (!parse_decimal_rational(claim_str, c_num, c_den)) {
         std::cerr << "Invalid rational claim string: " << claim_str << "\n";

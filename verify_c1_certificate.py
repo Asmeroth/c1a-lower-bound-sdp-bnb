@@ -30,6 +30,15 @@ from mpmath import iv
 iv.dps = 50
 
 
+class VerificationError(RuntimeError):
+    """Raised on any certificate invariant failure (never stripped by python -O)."""
+
+
+def _require(cond: bool, msg: str) -> None:
+    if not cond:
+        raise VerificationError(msg)
+
+
 def iv_from_frac(q: Fraction):
     return iv.mpf(q.numerator) / iv.mpf(q.denominator)
 
@@ -85,8 +94,17 @@ class StandaloneBaseBuilder:
         L_b = cfg["L_b"]
         use_Mb_core = cfg["use_Mb_core"]
         branch_k = cfg["branch_k"]
-        assert cfg.get("K_odd", 0) == 0, "Standalone verifier expects K_odd == 0"
-        assert K >= 4 and d >= 8 and d % 2 == 0 and 2 <= K_f <= K
+        _require(cfg.get("K_odd", 0) == 0 and cfg.get("M_slep_g", 0) == 0,
+                 "Standalone verifier requires K_odd == 0 and M_slep_g == 0")
+        _require(K >= 4 and d >= 8 and d % 2 == 0 and 2 <= K_f <= K,
+                 f"Invalid (K, d, K_f)=({K}, {d}, {K_f})")
+        _require(len(branch_k) == len(set(branch_k)) and all(1 <= k <= K for k in branch_k),
+                 f"Invalid branch_k={branch_k} for K={K}")
+        if use_Mb_core:
+            _require(1 <= L_b and 2 * L_b <= K,
+                     f"Covariance block C_b requires 1 <= L_b and 2*L_b <= K, got L_b={L_b}, K={K}")
+            _require(all(k <= L_b for k in branch_k),
+                     f"branch_k={branch_k} exceeds L_b={L_b}")
 
         self.idx_Omega = 0
         self.p0 = 1
@@ -283,6 +301,8 @@ class StandaloneBaseBuilder:
 
             def cb_diff(r, s):
                 j, k = r + 1, s + 1
+                _require(abs(j - k) <= K and 1 <= j + k <= K,
+                         f"Cb index out of range: j={j}, k={k}, K={K}")
                 a_diff = [(None, half)] if j == k else [(self.a0 + abs(j - k) - 1, half)]
                 terms = a_diff + [(self.a0 + (j + k) - 1, -half)]
                 for vi, cf in mb_var(j, k):
@@ -407,7 +427,7 @@ def certify_psd_block_iv(y_slice: np.ndarray, n: int, sigma_f: float = 1e-10) ->
     # (d) Rigorous margin m = sigma + 1/lam_plus - ||E||_F^+
     margin_iv = sig_iv + lam_min_LLT - err_F_up
     margin_low = float(margin_iv.a)
-    assert margin_low > 0.0, f"PSD block (n={n}) failed Algorithm 3: margin_low={margin_low:.3e}"
+    _require(margin_low > 0.0, f"PSD block (n={n}) failed Algorithm 3: margin_low={margin_low:.3e}")
     return margin_low
 
 
@@ -480,7 +500,7 @@ def _verify_leaf_worker(job: Tuple[int, Dict[str, Any]]):
 
     specs = list(base.base_specs) + [("nonneg", len(box_b_iv))]
     total_rows = base.n_base_rows + len(box_b_iv)
-    assert len(z) == total_rows, f"Leaf {leaf_idx}: len(z)={len(z)} != {total_rows}"
+    _require(len(z) == total_rows, f"Leaf {leaf_idx}: len(z)={len(z)} != {total_rows}")
 
     # 1. Exact Dual-Cone Containment (Algorithm 3 in mpmath.iv)
     off = 0
@@ -493,16 +513,16 @@ def _verify_leaf_worker(job: Tuple[int, Dict[str, Any]]):
         elif ctype == "nonneg":
             sl = z[off:off + sz]
             mval = float(np.min(sl))
-            assert mval >= 0.0, f"Leaf {leaf_idx}: negative nonneg dual {mval}"
+            _require(mval >= 0.0, f"Leaf {leaf_idx}: negative nonneg dual {mval}")
             min_nn = min(min_nn, mval)
             off += sz
         elif ctype == "soc":
-            assert sz == 3
+            _require(sz == 3, f"Leaf {leaf_idx}: expected SOC size 3, got {sz}")
             t_iv = iv.mpf(float(z[off]))
             x0_iv = iv.mpf(float(z[off + 1]))
             x1_iv = iv.mpf(float(z[off + 2]))
             soc_m = float((t_iv - iv.sqrt(x0_iv * x0_iv + x1_iv * x1_iv)).a)
-            assert soc_m > 0.0, f"Leaf {leaf_idx}: SOC margin {soc_m}"
+            _require(soc_m > 0.0, f"Leaf {leaf_idx}: SOC margin {soc_m}")
             min_soc = min(min_soc, soc_m)
             off += 3
         elif ctype == "psd":
@@ -542,7 +562,7 @@ def _verify_leaf_worker(job: Tuple[int, Dict[str, Any]]):
     L_iv = neg_b_dot_z - pen_iv
     if leaf_type == "infeasible":
         farkas_lo = math.nextafter(float(L_iv.a), -math.inf)
-        assert farkas_lo > 0.0, f"Leaf {leaf_idx}: Farkas infeasibility check failed: margin={farkas_lo:.3e}"
+        _require(farkas_lo > 0.0, f"Leaf {leaf_idx}: Farkas infeasibility check failed: margin={farkas_lo:.3e}")
         return (leaf_idx, "infeasible", 2.0, farkas_lo, float(r_hat_up), math.nextafter(float(pen_iv.b), math.inf), min_nn, min_soc, min_psd)
 
     L_cert = math.nextafter(float(L_iv.a), -math.inf)  # strict downward-rounded lower endpoint!
@@ -551,22 +571,23 @@ def _verify_leaf_worker(job: Tuple[int, Dict[str, Any]]):
 
 def verify_partition_completeness(tree: Dict[str, Any], branch_k: List[int]) -> List[Dict[str, Any]]:
     expected_root = {k: (Fraction(0, 1), Fraction(1, 1)) if k == 1 else (Fraction(-1, 1), Fraction(1, 1)) for k in branch_k}
-    assert tree["box"] == expected_root, f"Root box mismatch: {tree['box']} vs {expected_root}"
+    _require(tree["box"] == expected_root, f"Root box mismatch: {tree['box']} vs {expected_root}")
 
     leaves: List[Dict[str, Any]] = []
     def walk(node: Dict[str, Any]):
         if node["type"] == "leaf":
             leaves.append(node)
             return
-        assert node["type"] == "split"
+        _require(node["type"] == "split", f"Unexpected node type: {node.get('type')}")
         sk = node["split_k"]
         mid = node["mid"]
+        _require(sk in node["box"], f"split_k={sk} missing from box")
         lo, hi = node["box"][sk]
-        assert isinstance(mid, Fraction) and lo < mid < hi
+        _require(isinstance(mid, Fraction) and lo < mid < hi, f"Invalid split midpoint {mid} for ({lo}, {hi})")
         exp_left = dict(node["box"]); exp_left[sk] = (lo, mid)
         exp_right = dict(node["box"]); exp_right[sk] = (mid, hi)
-        assert node["left"]["box"] == exp_left
-        assert node["right"]["box"] == exp_right
+        _require(node["left"]["box"] == exp_left, f"Left child box mismatch at split_k={sk}")
+        _require(node["right"]["box"] == exp_right, f"Right child box mismatch at split_k={sk}")
         walk(node["left"])
         walk(node["right"])
 
@@ -574,7 +595,7 @@ def verify_partition_completeness(tree: Dict[str, Any], branch_k: List[int]) -> 
     return leaves
 
 
-def verify_certificate(cert_path: str, claimed_bound: Optional[float] = None, workers: int = 12) -> float:
+def verify_certificate(cert_path: str, claimed_bound: Optional[str] = None, workers: int = 12) -> float:
     t0 = time.time()
     print(f"Loading certificate: {cert_path}", flush=True)
     with gzip.open(cert_path, "rb") as f:
@@ -582,7 +603,7 @@ def verify_certificate(cert_path: str, claimed_bound: Optional[float] = None, wo
 
     branch_k = payload["branch_k"]
     leaves = verify_partition_completeness(payload["tree"], branch_k)
-    assert len(leaves) == payload["n_leaves"], f"Leaf count mismatch: {len(leaves)} vs {payload['n_leaves']}"
+    _require(len(leaves) == payload["n_leaves"], f"Leaf count mismatch: {len(leaves)} vs {payload['n_leaves']}")
     print(f"Partition check PASSED: {len(leaves)} leaves cover 100% of exact root domain [0,1]x[-1,1]^{len(branch_k)-1} with 0 gaps.", flush=True)
 
     # Verify all leaves in parallel using 50-digit mpmath.iv
@@ -638,7 +659,7 @@ def verify_certificate(cert_path: str, claimed_bound: Optional[float] = None, wo
     def ceil_dec(val: float, digits: int = 10) -> str:
         return str(Decimal(val).quantize(Decimal(f"1e-{digits}"), rounding=ROUND_CEILING))
 
-    min_L_str = floor_dec(min_L, 10)
+    min_L_str = floor_dec(min_L, 11)
     sigma_str = ceil_dec(sigma_up, 10)
     print(f"  RIGOROUS CERTIFIED C_1a >=  : {min_L_str}  (raw={min_L:.17g})", flush=True)
     print(f"  Implied Sidon upper bound   : sigma <= {sigma_str}  (raw={sigma_up:.17g})", flush=True)
@@ -647,11 +668,12 @@ def verify_certificate(cert_path: str, claimed_bound: Optional[float] = None, wo
     if claimed_bound is not None:
         claim_q = Fraction(str(claimed_bound))
         min_L_q = Fraction(min_L)
-        assert min_L_q >= claim_q, (
-            f"Certified bound {min_L:.17g} ({min_L_q}) < exact claimed {claimed_bound} ({claim_q})"
+        _require(
+            min_L_q >= claim_q,
+            f"Certified bound {min_L:.17g} ({min_L_q}) < exact claimed {claimed_bound} ({claim_q})",
         )
         print(f"  Claim check C_1a >= {claimed_bound}: PASSED! (exact gap = {float(min_L_q - claim_q):+.3e})", flush=True)
-    assert min_L <= 2.0, "Logic check: certified lower bound cannot exceed Omega_ub = 2.0"
+    _require(min_L <= 2.0, "Logic check: certified lower bound cannot exceed Omega_ub = 2.0")
     return min_L
 
 

@@ -1,11 +1,11 @@
 """
-Negative / Fault-Injection Mutation Audit for Both Independent C_1 Verifiers.
+Negative / Fault-Injection Mutation Audit for Both Independent C_1a Verifiers.
 
-Injects 6 distinct adversarial corruptions (M1..M6) into the certificate and verifies that
+Injects 7 distinct adversarial corruptions (M1..M7) into the certificate and verifies that
 BOTH:
   1. C++20 hardware directed-rounding verifier (`verify_c1_cpp/verify_c1.exe` or binary), and
-  2. Standalone 50-digit `mpmath.iv` Python verifier (`verify_c1_certificate.py`)
-reject every single mutation cleanly (6/6 rejected).
+  2. Standalone 50-digit `mpmath.iv` Python verifier (`verify_c1_certificate.py`, even under `python -O`)
+reject every single mutation cleanly (7/7 rejected).
 """
 
 import os
@@ -35,6 +35,11 @@ sys.path.insert(0, _THIS_DIR)
 
 import verify_c1_certificate as pyv
 from export_cert import count_nodes, write_node
+
+
+def _check(cond: bool, msg: str) -> None:
+    if not cond:
+        raise AssertionError(msg)
 
 
 def export_payload_to_bin(payload, dst_bin: str) -> None:
@@ -67,7 +72,7 @@ def first_leaves(tree):
         walk(nd["right"])
 
     walk(tree)
-    assert opt_lf is not None and inf_lf is not None
+    _check(opt_lf is not None and inf_lf is not None, "Missing opt or inf leaf")
     return opt_lf, inf_lf
 
 
@@ -94,8 +99,8 @@ def main():
         orig = pickle.load(f)
 
     opt0, inf0 = first_leaves(orig["tree"])
-    offs_opt, base_opt = find_cone_offsets(opt0)
-    offs_inf, base_inf = find_cone_offsets(inf0)
+    offs_opt, _ = find_cone_offsets(opt0)
+    offs_inf, _ = find_cone_offsets(inf0)
 
     mutations = []
 
@@ -124,7 +129,7 @@ def main():
     lf4["z_proj"][offs_opt["psd"]] -= 1e-3
     mutations.append(("M4_broken_psd_alg3", p4, "opt"))
 
-    # M5: Corrupted optimal dual causing Theorem C.1 bound < 1.36 while keeping all cones valid
+    # M5: Corrupted optimal dual causing Theorem C.1 bound < 1.36028952297 while keeping all cones valid
     p5 = copy.deepcopy(orig)
     lf5, _ = first_leaves(p5["tree"])
     lf5["z_proj"][offs_opt["nonneg"] + lf5["tier"]["d"] + 1] += 2.0  # Om <= 2 dual entry
@@ -136,35 +141,49 @@ def main():
     lf6["z_proj"][offs_inf["nonneg"] + lf6["tier"]["d"] + 1] += 5.0
     mutations.append(("M6_corrupted_farkas_ray", p6, "inf"))
 
-    print(f"Running 6-fault Mutation Audit against C++20 ({os.path.basename(cpp_exe)}) and 50-digit mpmath.iv...", flush=True)
+    # M7: Invalid covariance order L_b = 9 on K = 16 leaf (2*L_b > K)
+    p7 = copy.deepcopy(orig)
+    lf7, _ = first_leaves(p7["tree"])
+    lf7["tier"] = dict(lf7["tier"])
+    lf7["tier"]["L_b"] = 9
+    mutations.append(("M7_invalid_Lb_order", p7, "opt"))
+
+    print(
+        f"Running 7-fault Mutation Audit against C++20 ({os.path.basename(cpp_exe)}) "
+        f"and 50-digit mpmath.iv (-O safe)...",
+        flush=True,
+    )
     with tempfile.TemporaryDirectory() as tmpdir:
         for name, mut_payload, kind in mutations:
             bin_path = os.path.join(tmpdir, f"{name}.bin")
             export_payload_to_bin(mut_payload, bin_path)
 
             # 1) C++20 verifier check (full tree)
-            r_cpp = subprocess.run([cpp_exe, bin_path], capture_output=True, text=True)
-            assert r_cpp.returncode != 0, f"C++ verifier FAILED to reject {name}!"
+            r_cpp = subprocess.run([cpp_exe, bin_path, "1.36028952297"], capture_output=True, text=True)
+            _check(r_cpp.returncode != 0, f"C++ verifier FAILED to reject {name}!")
 
-            # 2) Python 50-digit mpmath.iv verifier check
+            # 2) Python 50-digit mpmath.iv verifier check (explicitly tested with `-O`!)
             if kind == "tree":
                 pkl_mut = os.path.join(tmpdir, f"{name}.pkl.gz")
                 with gzip.open(pkl_mut, "wb") as gf:
                     pickle.dump(mut_payload, gf)
                 r_py = subprocess.run(
-                    [sys.executable, os.path.join(_ROOT, "verify_c1_certificate.py"), pkl_mut, "--claim", "1.3602895229", "--workers", "2"],
+                    [sys.executable, "-O", os.path.join(_ROOT, "verify_c1_certificate.py"), pkl_mut, "--claim", "1.36028952297", "--workers", "2"],
                     capture_output=True, text=True,
                 )
-                assert r_py.returncode != 0, f"Python verifier FAILED to reject {name}!"
-                py_reason = "partition completeness AssertionError"
+                _check(r_py.returncode != 0, f"Python (-O) verifier FAILED to reject {name}!")
+                py_reason = "VerificationError in python -O"
             else:
                 o_lf, i_lf = first_leaves(mut_payload["tree"])
                 target_lf = i_lf if kind == "inf" else o_lf
                 if kind == "opt_bound":
                     res = pyv._verify_leaf_worker((0, target_lf))
                     L_cert = res[2]
-                    assert Fraction(L_cert) < Fraction("1.3602895229"), f"Python verifier FAILED to drop bound below 1.3602895229 on {name}: got {L_cert}"
-                    py_reason = f"L_cert={L_cert:.4f} < 1.3602895229 (claim fails)"
+                    _check(
+                        Fraction(L_cert) < Fraction("1.36028952297"),
+                        f"Python verifier FAILED to drop bound below 1.36028952297 on {name}: got {L_cert}",
+                    )
+                    py_reason = f"L_cert={L_cert:.4f} < 1.36028952297 (claim fails)"
                 else:
                     raised = False
                     py_reason = ""
@@ -173,13 +192,13 @@ def main():
                     except Exception as exc:
                         raised = True
                         py_reason = f"{type(exc).__name__}: {str(exc).splitlines()[0]}"
-                    assert raised, f"Python verifier FAILED to reject {name}!"
+                    _check(raised, f"Python verifier FAILED to reject {name}!")
 
             cpp_err = (r_cpp.stderr or r_cpp.stdout).strip().splitlines()[-1] if (r_cpp.stderr or r_cpp.stdout).strip() else f"rc={r_cpp.returncode}"
             print(f"  [PASS] {name:30s} | C++ rejected ({cpp_err}) | mpmath.iv rejected ({py_reason})", flush=True)
 
     dt = time.time() - t0
-    print(f"\n=== MUTATION AUDIT SUMMARY: 6/6 FAULTS REJECTED BY BOTH VERIFIERS ({dt:.2f}s) ===")
+    print(f"\n=== MUTATION AUDIT SUMMARY: 7/7 FAULTS REJECTED BY BOTH VERIFIERS ({dt:.2f}s) ===")
 
 
 if __name__ == "__main__":
