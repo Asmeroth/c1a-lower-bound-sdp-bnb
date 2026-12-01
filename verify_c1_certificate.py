@@ -600,6 +600,8 @@ def verify_certificate(cert_path: str, claimed_bound: Optional[str] = None, work
     print(f"Loading certificate: {cert_path}", flush=True)
     with gzip.open(cert_path, "rb") as f:
         payload = pickle.load(f)
+        trailing = f.read(1)
+        _require(trailing == b"", "Unexpected trailing bytes after pickled certificate payload")
 
     branch_k = payload["branch_k"]
     leaves = verify_partition_completeness(payload["tree"], branch_k)

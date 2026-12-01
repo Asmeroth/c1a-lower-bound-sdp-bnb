@@ -149,7 +149,7 @@ def main():
     mutations.append(("M7_invalid_Lb_order", p7, "opt"))
 
     print(
-        f"Running 7-fault Mutation Audit against C++20 ({os.path.basename(cpp_exe)}) "
+        f"Running 8-fault Mutation Audit against C++20 ({os.path.basename(cpp_exe)}) "
         f"and 50-digit mpmath.iv (-O safe)...",
         flush=True,
     )
@@ -197,8 +197,41 @@ def main():
             cpp_err = (r_cpp.stderr or r_cpp.stdout).strip().splitlines()[-1] if (r_cpp.stderr or r_cpp.stdout).strip() else f"rc={r_cpp.returncode}"
             print(f"  [PASS] {name:30s} | C++ rejected ({cpp_err}) | mpmath.iv rejected ({py_reason})", flush=True)
 
+        # M8: Truncated last 1 byte (on BOTH .bin and .pkl.gz) + trailing extra byte (on .bin)
+        orig_bin = os.path.join(_ROOT, "certificates", "c1_cert_export.bin")
+        with open(orig_bin, "rb") as bf:
+            raw_bin = bf.read()
+        trunc_bin = os.path.join(tmpdir, "M8_trunc.bin")
+        with open(trunc_bin, "wb") as bf:
+            bf.write(raw_bin[:-1])
+        r_trunc_cpp = subprocess.run([cpp_exe, trunc_bin, "1.36028952297"], capture_output=True, text=True)
+        _check(r_trunc_cpp.returncode != 0, "C++ verifier FAILED to reject 1-byte truncated binary!")
+
+        trail_bin = os.path.join(tmpdir, "M8_trail.bin")
+        with open(trail_bin, "wb") as bf:
+            bf.write(raw_bin + b"\x00")
+        r_trail_cpp = subprocess.run([cpp_exe, trail_bin, "1.36028952297"], capture_output=True, text=True)
+        _check(r_trail_cpp.returncode != 0, "C++ verifier FAILED to reject trailing-byte binary!")
+
+        with open(cert_pkl, "rb") as gf:
+            raw_gz = gf.read()
+        trunc_gz = os.path.join(tmpdir, "M8_trunc.pkl.gz")
+        with open(trunc_gz, "wb") as gf:
+            gf.write(raw_gz[:-1])
+        r_trunc_py = subprocess.run(
+            [sys.executable, "-O", os.path.join(_ROOT, "verify_c1_certificate.py"), trunc_gz, "--claim", "1.36028952297", "--workers", "2"],
+            capture_output=True, text=True,
+        )
+        _check(r_trunc_py.returncode != 0, "Python (-O) verifier FAILED to reject 1-byte truncated .pkl.gz!")
+        cpp_m8_err = (r_trunc_cpp.stderr or r_trunc_cpp.stdout).strip().splitlines()[-1]
+        py_m8_err = (r_trunc_py.stderr or r_trunc_py.stdout).strip().splitlines()[-1]
+        print(
+            f"  [PASS] {'M8_truncated_1byte_and_trailing':30s} | C++ rejected ({cpp_m8_err}) | mpmath.iv rejected ({py_m8_err})",
+            flush=True,
+        )
+
     dt = time.time() - t0
-    print(f"\n=== MUTATION AUDIT SUMMARY: 7/7 FAULTS REJECTED BY BOTH VERIFIERS ({dt:.2f}s) ===")
+    print(f"\n=== MUTATION AUDIT SUMMARY: 8/8 FAULTS REJECTED BY BOTH VERIFIERS ({dt:.2f}s) ===")
 
 
 if __name__ == "__main__":

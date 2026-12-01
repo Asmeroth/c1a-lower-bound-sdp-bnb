@@ -207,15 +207,28 @@ struct CertNode {
     std::vector<double> z_proj;
 };
 
-static CertNode read_node(std::ifstream& in, int n_bk, std::vector<CertNode>& nodes) {
+static void read_exact(std::ifstream& in, void* dst, std::streamsize nbytes, const char* what) {
+    if (nbytes < 0) throw std::runtime_error(std::string("Negative read size for ") + what);
+    if (nbytes == 0) return;
+    in.read(reinterpret_cast<char*>(dst), nbytes);
+    if (!in || in.gcount() != nbytes) {
+        throw std::runtime_error(std::string("Truncated or failed binary read at ") + what);
+    }
+}
+
+static CertNode read_node(std::ifstream& in, int n_bk, int max_nodes, std::vector<CertNode>& nodes) {
+    if (static_cast<int>(nodes.size()) >= max_nodes) {
+        throw std::runtime_error("Certificate node count exceeds declared header n_nodes");
+    }
     CertNode nd;
     uint8_t is_leaf = 0;
-    in.read(reinterpret_cast<char*>(&is_leaf), 1);
+    read_exact(in, &is_leaf, 1, "node.is_leaf");
+    if (is_leaf > 1) throw std::runtime_error("Invalid node.is_leaf flag");
     nd.is_leaf = (is_leaf != 0);
     nd.box.resize(n_bk);
     for (int i = 0; i < n_bk; ++i) {
         int64_t buf[4];
-        in.read(reinterpret_cast<char*>(buf), sizeof(buf));
+        read_exact(in, buf, sizeof(buf), "node.box");
         if (buf[1] <= 0 || buf[3] <= 0) throw std::runtime_error("Invalid rational denominator");
         nd.box[i] = {Rat{buf[0], buf[1]}, Rat{buf[2], buf[3]}};
     }
@@ -224,31 +237,34 @@ static CertNode read_node(std::ifstream& in, int n_bk, std::vector<CertNode>& no
     if (!nd.is_leaf) {
         int32_t sk = 0;
         int64_t mn = 0, md = 1;
-        in.read(reinterpret_cast<char*>(&sk), 4);
-        in.read(reinterpret_cast<char*>(&mn), 8);
-        in.read(reinterpret_cast<char*>(&md), 8);
+        read_exact(in, &sk, 4, "split_k");
+        read_exact(in, &mn, 8, "mid_num");
+        read_exact(in, &md, 8, "mid_den");
+        if (md <= 0) throw std::runtime_error("Invalid split midpoint denominator");
         nodes[my_idx].split_k = sk;
         nodes[my_idx].mid = Rat{mn, md};
         int lidx = static_cast<int>(nodes.size());
-        read_node(in, n_bk, nodes);
+        read_node(in, n_bk, max_nodes, nodes);
         int ridx = static_cast<int>(nodes.size());
-        read_node(in, n_bk, nodes);
+        read_node(in, n_bk, max_nodes, nodes);
         nodes[my_idx].left_idx = lidx;
         nodes[my_idx].right_idx = ridx;
     } else {
         uint8_t is_inf = 0, uv2 = 0, uth = 0, umb = 0;
         int32_t K = 0, d = 0, Kf = 0, Lb = 0, zlen = 0;
         double dsafe = 0.0;
-        in.read(reinterpret_cast<char*>(&is_inf), 1);
-        in.read(reinterpret_cast<char*>(&K), 4);
-        in.read(reinterpret_cast<char*>(&d), 4);
-        in.read(reinterpret_cast<char*>(&Kf), 4);
-        in.read(reinterpret_cast<char*>(&uv2), 1);
-        in.read(reinterpret_cast<char*>(&uth), 1);
-        in.read(reinterpret_cast<char*>(&Lb), 4);
-        in.read(reinterpret_cast<char*>(&umb), 1);
-        in.read(reinterpret_cast<char*>(&dsafe), 8);
-        in.read(reinterpret_cast<char*>(&zlen), 4);
+        read_exact(in, &is_inf, 1, "leaf.is_infeasible");
+        read_exact(in, &K, 4, "leaf.K");
+        read_exact(in, &d, 4, "leaf.d");
+        read_exact(in, &Kf, 4, "leaf.K_f");
+        read_exact(in, &uv2, 1, "leaf.use_var2");
+        read_exact(in, &uth, 1, "leaf.use_Th");
+        read_exact(in, &Lb, 4, "leaf.L_b");
+        read_exact(in, &umb, 1, "leaf.use_Mb_core");
+        read_exact(in, &dsafe, 8, "leaf.dual_safe");
+        read_exact(in, &zlen, 4, "leaf.zlen");
+        if (is_inf > 1) throw std::runtime_error("Invalid leaf.is_infeasible flag");
+        if (zlen < 0 || zlen > 10000000) throw std::runtime_error("Invalid leaf.zlen");
         nodes[my_idx].is_infeasible = (is_inf != 0);
         nodes[my_idx].K = K;
         nodes[my_idx].d = d;
@@ -259,7 +275,7 @@ static CertNode read_node(std::ifstream& in, int n_bk, std::vector<CertNode>& no
         nodes[my_idx].use_Mb_core = (umb != 0);
         nodes[my_idx].dual_safe_py = dsafe;
         nodes[my_idx].z_proj.resize(zlen);
-        in.read(reinterpret_cast<char*>(nodes[my_idx].z_proj.data()), zlen * sizeof(double));
+        read_exact(in, nodes[my_idx].z_proj.data(), static_cast<std::streamsize>(zlen) * sizeof(double), "leaf.z_proj");
     }
     return nodes[my_idx];
 }
@@ -735,52 +751,70 @@ int main(int argc, char** argv) {
 
     std::ifstream in(cert_path, std::ios::binary);
     if (!in) { std::cerr << "Cannot open " << cert_path << "\n"; return 1; }
-    char magic[8];
-    in.read(magic, 8);
-    if (std::memcmp(magic, "C1CERT01", 8) != 0) { std::cerr << "Bad magic\n"; return 1; }
-    int32_t n_bk = 0;
-    in.read(reinterpret_cast<char*>(&n_bk), 4);
-    std::vector<int32_t> branch_k(n_bk);
-    in.read(reinterpret_cast<char*>(branch_k.data()), n_bk * 4);
-    int32_t n_nodes = 0;
-    in.read(reinterpret_cast<char*>(&n_nodes), 4);
-
+    int32_t n_bk = 0, n_nodes = 0;
+    std::vector<int32_t> branch_k;
     std::vector<CertNode> nodes;
-    nodes.reserve(n_nodes);
-    read_node(in, n_bk, nodes);
-    if (static_cast<int>(nodes.size()) != n_nodes) {
-        std::cerr << "Node count mismatch\n"; return 1;
-    }
-
-    // 1. Independently verify exact rational partition completeness over [0,1]x[-1,1]^{n_bk-1}
-    for (int i = 0; i < n_bk; ++i) {
-        Rat exp_lo = (branch_k[i] == 1) ? Rat{0, 1} : Rat{-1, 1};
-        Rat exp_hi = Rat{1, 1};
-        if (!(nodes[0].box[i].first == exp_lo && nodes[0].box[i].second == exp_hi)) {
-            std::cerr << "Root box mismatch on coord " << branch_k[i] << "\n"; return 1;
-        }
-    }
     std::vector<int> leaf_indices;
-    auto check_tree = [&](auto&& self, int idx) -> void {
-        const CertNode& nd = nodes[idx];
-        if (nd.is_leaf) { leaf_indices.push_back(idx); return; }
-        int pos = -1;
-        for (int i = 0; i < n_bk; ++i) if (branch_k[i] == nd.split_k) pos = i;
-        if (pos < 0) throw std::runtime_error("Invalid split_k");
-        Rat lo = nd.box[pos].first, hi = nd.box[pos].second;
-        if (!(lo < nd.mid && nd.mid < hi)) throw std::runtime_error("Split mid out of bounds");
-        for (int i = 0; i < n_bk; ++i) {
-            Rat llo = nd.box[i].first, lhi = (i == pos ? nd.mid : nd.box[i].second);
-            Rat rlo = (i == pos ? nd.mid : nd.box[i].first), rhi = nd.box[i].second;
-            if (!(nodes[nd.left_idx].box[i].first == llo && nodes[nd.left_idx].box[i].second == lhi))
-                throw std::runtime_error("Left child box mismatch");
-            if (!(nodes[nd.right_idx].box[i].first == rlo && nodes[nd.right_idx].box[i].second == rhi))
-                throw std::runtime_error("Right child box mismatch");
+    try {
+        char magic[8];
+        read_exact(in, magic, 8, "header.magic");
+        if (std::memcmp(magic, "C1CERT01", 8) != 0) throw std::runtime_error("Bad magic");
+        read_exact(in, &n_bk, 4, "header.n_bk");
+        if (n_bk <= 0 || n_bk > 1024) throw std::runtime_error("Invalid n_bk in header");
+        branch_k.resize(n_bk);
+        read_exact(in, branch_k.data(), static_cast<std::streamsize>(n_bk) * 4, "header.branch_k");
+        read_exact(in, &n_nodes, 4, "header.n_nodes");
+        if (n_nodes <= 0 || n_nodes > 10000000) throw std::runtime_error("Invalid n_nodes in header");
+
+        nodes.reserve(n_nodes);
+        read_node(in, n_bk, n_nodes, nodes);
+        if (static_cast<int>(nodes.size()) != n_nodes) {
+            throw std::runtime_error("Node count mismatch");
         }
-        self(self, nd.left_idx);
-        self(self, nd.right_idx);
-    };
-    check_tree(check_tree, 0);
+        char extra = 0;
+        if (in.read(&extra, 1) || in.gcount() != 0) {
+            throw std::runtime_error("Unexpected trailing bytes after certificate tree");
+        }
+
+        // 1. Independently verify exact rational partition completeness over [0,1]x[-1,1]^{n_bk-1}
+        for (int i = 0; i < n_bk; ++i) {
+            Rat exp_lo = (branch_k[i] == 1) ? Rat{0, 1} : Rat{-1, 1};
+            Rat exp_hi = Rat{1, 1};
+            if (!(nodes[0].box[i].first == exp_lo && nodes[0].box[i].second == exp_hi)) {
+                throw std::runtime_error("Root box mismatch");
+            }
+        }
+        auto check_tree = [&](auto&& self, int idx) -> void {
+            if (idx < 0 || idx >= static_cast<int>(nodes.size())) {
+                throw std::runtime_error("Node child index out of bounds");
+            }
+            const CertNode& nd = nodes[idx];
+            if (nd.is_leaf) { leaf_indices.push_back(idx); return; }
+            int pos = -1;
+            for (int i = 0; i < n_bk; ++i) if (branch_k[i] == nd.split_k) pos = i;
+            if (pos < 0) throw std::runtime_error("Invalid split_k");
+            Rat lo = nd.box[pos].first, hi = nd.box[pos].second;
+            if (!(lo < nd.mid && nd.mid < hi)) throw std::runtime_error("Split mid out of bounds");
+            if (nd.left_idx < 0 || nd.left_idx >= static_cast<int>(nodes.size()) ||
+                nd.right_idx < 0 || nd.right_idx >= static_cast<int>(nodes.size())) {
+                throw std::runtime_error("Invalid child node index");
+            }
+            for (int i = 0; i < n_bk; ++i) {
+                Rat llo = nd.box[i].first, lhi = (i == pos ? nd.mid : nd.box[i].second);
+                Rat rlo = (i == pos ? nd.mid : nd.box[i].first), rhi = nd.box[i].second;
+                if (!(nodes[nd.left_idx].box[i].first == llo && nodes[nd.left_idx].box[i].second == lhi))
+                    throw std::runtime_error("Left child box mismatch");
+                if (!(nodes[nd.right_idx].box[i].first == rlo && nodes[nd.right_idx].box[i].second == rhi))
+                    throw std::runtime_error("Right child box mismatch");
+            }
+            self(self, nd.left_idx);
+            self(self, nd.right_idx);
+        };
+        check_tree(check_tree, 0);
+    } catch (const std::exception& e) {
+        std::cerr << "VERIFICATION FAILED: " << e.what() << "\n";
+        return 1;
+    }
     std::cout << "C++20 Hardware-Interval Verifier: Exact rational partition check PASSED ("
               << leaf_indices.size() << " leaves, 0 gaps).\n";
 
