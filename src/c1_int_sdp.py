@@ -316,8 +316,13 @@ class C1IntConicModel:
             assert all(1 <= k <= K for k in branch_k)
             if use_Mb_core:
                 assert all(k <= L_b for k in branch_k)
-        if K_odd > 0:
-            assert 2 * K_odd <= K and M_slep_g <= K + 2 * K_odd
+        if K_odd == 0:
+            assert M_slep_g == 0, f"M_slep_g={M_slep_g} requires K_odd > 0"
+        else:
+            assert 2 * K_odd <= K, f"2*K_odd={2*K_odd} exceeds K={K}"
+            assert (M_slep_g + 1) // 2 <= K_odd and M_slep_g // 2 <= K, (
+                f"M_slep_g={M_slep_g} accesses out-of-range modes for K={K}, K_odd={K_odd}"
+            )
 
         self.K = K
         self.d = d
@@ -366,10 +371,16 @@ class C1IntConicModel:
         self.c = np.zeros(self.n_vars, dtype=np.float64)
         self.c[self.idx_Omega] = 1.0
 
-        # Exact a-priori integer upper bound X on ||x*||_1:
-        # Omega <= 2; ||p||_1 = 1; all K*6 vars in [-1, 1]; all mb off-diagonals in [-1, 1]; all K_odd*6 vars in [-1, 1]
-        n_unit_vars = self.n_vars - 1 - d
-        self.X_bound_int = int(omega_ub.numerator // omega_ub.denominator) + 1 + n_unit_vars
+        # Exact a-priori integer upper bound X' on ||x*||_1:
+        # Omega <= 2; ||p||_1 = 1; each M_{b,jk} in [-1, 1]; and per mode:
+        #   |a_k|+|b_k| <= sqrt(2*(u_k+z_k)) <= sqrt(2), u_k+z_k <= 1, |w_k| <= 1/2, 0 <= v_k <= 1 => sum_6 < 4.
+        self.X_bound_int = (
+            int(omega_ub.numerator // omega_ub.denominator)
+            + 1
+            + 4 * K
+            + len(self.mb_idx)
+            + 4 * K_odd
+        )
 
         # Precompute analytical envelopes (save for reuse)
         self.C_lo, self.C_hi, self.S_lo, self.S_hi = build_env_matrices(d, [float(k) for k in range(1, K + 1)], -0.25, 0.25)
@@ -669,8 +680,10 @@ class C1IntConicModel:
                     sgn = -1.0 if lag > 0 else 1.0
                     if al % 2 == 0:
                         k = al // 2
+                        assert 1 <= k <= self.K, f"g_half even lag k={k} out of range [1, {self.K}]"
                         return [(self.u0 + k - 1, 1.0), (self.z0 + k - 1, -1.0)], [(self.w0 + k - 1, 2.0 * sgn)]
                     r_idx = (al - 1) // 2
+                    assert 0 <= r_idx < self.K_odd, f"g_half odd lag r_idx={r_idx} out of range [0, {self.K_odd})"
                     return [(self.uo0 + r_idx, 1.0), (self.zo0 + r_idx, -1.0)], [(self.wo0 + r_idx, 2.0 * sgn)]
                 row = self._add_psd_herm(Ms + 1, lambda r, s: g_half(r - s), rc, cc, vc, bl, row)
                 self.base_cones.append(clarabel.PSDTriangleConeT(2 * (Ms + 1)))
@@ -974,6 +987,75 @@ def verify_against_cvxpy(K: int = 16, d: int = 48) -> None:
     assert diff < 1e-4, f"CVXPY mismatch {diff}"
 
 
+def test_k_odd_regression() -> None:
+    # 1. Verify M_slep_g out-of-range bug (K_odd=1, M_slep_g=3) is rejected
+    rejected = False
+    try:
+        C1IntConicModel(K=8, d=16, K_odd=1, M_slep_g=3)
+    except AssertionError:
+        rejected = True
+    assert rejected, "Expected AssertionError for K_odd=1, M_slep_g=3!"
+
+    # 2. Verify valid K_odd=2, M_slep_g=3 is sound on uniform f_0 = 2 * 1_{[-1/4, 1/4]}
+    mdl = C1IntConicModel(K=8, d=16, K_f=8, use_var2=True, use_Th=True, L_b=3, use_Mb_core=True, K_odd=2, M_slep_g=3)
+    td = build_int_test_functions(16, 8, K_odd=2)[0]
+    assert td["name"] == "uniform"
+    p, a, b, om = td["p"], td["a"], td["b"], td["omega"]
+    ao, bo = td["ao"], td["bo"]
+    x = np.zeros(mdl.n_vars, dtype=np.float64)
+    x[mdl.idx_Omega] = om
+    x[mdl.p0:mdl.p0 + 16] = p
+    x[mdl.a0:mdl.a0 + 8] = a
+    x[mdl.b0:mdl.b0 + 8] = b
+    x[mdl.u0:mdl.u0 + 8] = a ** 2
+    x[mdl.z0:mdl.z0 + 8] = b ** 2
+    x[mdl.w0:mdl.w0 + 8] = a * b
+    x[mdl.v0:mdl.v0 + 8] = (a ** 2 + b ** 2) ** 2
+    for (jj, kk), idx in mdl.mb_idx.items():
+        x[idx] = float(b[jj - 1] * b[kk - 1])
+    x[mdl.ao0:mdl.ao0 + 2] = ao
+    x[mdl.bo0:mdl.bo0 + 2] = bo
+    x[mdl.uo0:mdl.uo0 + 2] = ao ** 2
+    x[mdl.zo0:mdl.zo0 + 2] = bo ** 2
+    x[mdl.wo0:mdl.wo0 + 2] = ao * bo
+    x[mdl.vo0:mdl.vo0 + 2] = (ao ** 2 + bo ** 2) ** 2
+
+    A, rhs, _cones, specs = mdl.assemble_box(None)
+    s = rhs - (A @ x)
+    max_viol = 0.0
+    min_eig = 1e9
+    s2i = 1.0 / math.sqrt(2.0)
+    off = 0
+    for ctype, sz in specs:
+        if ctype == "zero":
+            max_viol = max(max_viol, float(np.max(np.abs(s[off:off + sz]))))
+            off += sz
+        elif ctype == "nonneg":
+            max_viol = max(max_viol, float(np.max(-s[off:off + sz])))
+            off += sz
+        elif ctype == "soc":
+            max_viol = max(max_viol, math.hypot(s[off + 1], s[off + 2]) - s[off])
+            off += 3
+        elif ctype == "psd":
+            clen = sz * (sz + 1) // 2
+            sl = s[off:off + clen]
+            Y = np.zeros((sz, sz), dtype=np.float64)
+            idx = 0
+            for c_i in range(sz):
+                for r_i in range(c_i + 1):
+                    v = float(sl[idx])
+                    if r_i == c_i:
+                        Y[r_i, r_i] = v
+                    else:
+                        Y[r_i, c_i] = Y[c_i, r_i] = v * s2i
+                    idx += 1
+            min_eig = min(min_eig, float(np.min(np.linalg.eigvalsh(Y))))
+            off += clen
+    assert max_viol < 1e-12 and min_eig > -1e-12, f"K_odd regression failed: viol={max_viol}, eig={min_eig}"
+    print(f"K_odd regression test PASSED (K_odd=1,M_slep=3 rejected; K_odd=2,M_slep=3 feasible: max_viol={max_viol:.2e}, min_eig={min_eig:+.2e})")
+
+
 if __name__ == "__main__":
     run_soundness_gate_int(K=24, d=48, K_f=24, L_b=6, K_odd=4, M_slep_g=4)
     verify_against_cvxpy(K=16, d=48)
+    test_k_odd_regression()

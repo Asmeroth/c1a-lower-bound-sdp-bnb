@@ -5,6 +5,7 @@ import math
 import time
 import pickle
 import argparse
+from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
 from fractions import Fraction
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from typing import Dict, List, Tuple, Optional, Any
@@ -103,7 +104,11 @@ class StandaloneBaseBuilder:
                     self.mb_idx[(j, k)] = cur
                     cur += 1
         self.n_vars = cur
-        self.X_bound = iv.mpf(2 + 1 + (self.n_vars - 1 - d))  # exact integer
+        # Tighter proved a-priori l1 bound X'(K, L_b) = 3 + 4*K + C(L_b, 2):
+        #   Omega in [0, 2]; sum p_j = 1 (p >= 0); each M_{b,jk} in [-1, 1];
+        #   and per mode k: |a_k|+|b_k| <= sqrt(2*(u_k+z_k)) <= sqrt(2), u_k+z_k <= 1,
+        #   |w_k| <= (u_k+z_k)/2 <= 1/2, 0 <= v_k <= 1 => sum_6 <= sqrt(2) + 5/2 < 4.
+        self.X_bound = iv.mpf(2 + 1 + 4 * K + len(self.mb_idx))  # X'=88 (K=16), 104 (K=20)
 
         # Exact float64 & interval COO assembly for A_base, b_base
         self.row_entries: List[List[Tuple[int, Any]]] = []  # each entry: (col, iv_val)
@@ -626,13 +631,26 @@ def verify_certificate(cert_path: str, claimed_bound: Optional[float] = None, wo
     print(f"  Worst dual residual r_hat   : {worst_r:.3e}", flush=True)
     print(f"  Worst total penalty Pi_hat  : {worst_pen:.3e}", flush=True)
     sigma_up = math.nextafter(float(iv.sqrt(iv.mpf(2) / iv.mpf(min_L)).b), math.inf)
-    print(f"  RIGOROUS CERTIFIED C_1 >=   : {min_L:.10f}", flush=True)
-    print(f"  Implied Sidon upper bound   : sigma <= {sigma_up:.10f}", flush=True)
+
+    def floor_dec(val: float, digits: int = 10) -> str:
+        return str(Decimal(val).quantize(Decimal(f"1e-{digits}"), rounding=ROUND_FLOOR))
+
+    def ceil_dec(val: float, digits: int = 10) -> str:
+        return str(Decimal(val).quantize(Decimal(f"1e-{digits}"), rounding=ROUND_CEILING))
+
+    min_L_str = floor_dec(min_L, 10)
+    sigma_str = ceil_dec(sigma_up, 10)
+    print(f"  RIGOROUS CERTIFIED C_1a >=  : {min_L_str}  (raw={min_L:.17g})", flush=True)
+    print(f"  Implied Sidon upper bound   : sigma <= {sigma_str}  (raw={sigma_up:.17g})", flush=True)
     print(f"  Verification wall time      : {dt:.2f}s", flush=True)
 
     if claimed_bound is not None:
-        assert min_L >= claimed_bound, f"Certified bound {min_L:.10f} < claimed {claimed_bound:.10f}"
-        print(f"  Claim check C_1 >= {claimed_bound}: PASSED!", flush=True)
+        claim_q = Fraction(str(claimed_bound))
+        min_L_q = Fraction(min_L)
+        assert min_L_q >= claim_q, (
+            f"Certified bound {min_L:.17g} ({min_L_q}) < exact claimed {claimed_bound} ({claim_q})"
+        )
+        print(f"  Claim check C_1a >= {claimed_bound}: PASSED! (exact gap = {float(min_L_q - claim_q):+.3e})", flush=True)
     assert min_L <= 2.0, "Logic check: certified lower bound cannot exceed Omega_ub = 2.0"
     return min_L
 
@@ -641,7 +659,7 @@ if __name__ == "__main__":
     default_cert = os.path.join(os.path.dirname(os.path.abspath(__file__)), "certificates", "c1_cert.pkl.gz")
     parser = argparse.ArgumentParser()
     parser.add_argument("cert_path", type=str, nargs="?", default=default_cert)
-    parser.add_argument("--claim", type=float, default=None)
+    parser.add_argument("--claim", type=str, default=None, help="Exact decimal or rational lower-bound claim to assert")
     parser.add_argument("--workers", type=int, default=12)
     args = parser.parse_args()
     verify_certificate(args.cert_path, claimed_bound=args.claim, workers=args.workers)

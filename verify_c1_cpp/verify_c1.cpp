@@ -394,7 +394,9 @@ static BaseModel build_base_model(int K, int d, int K_f, bool use_var2, bool use
                 m.mb_idx[{j, k}] = cur++;
     }
     m.n_vars = cur;
-    m.X_bound = Ival::exact(static_cast<double>(2 + 1 + (m.n_vars - 1 - d)));
+    // Tighter proved a-priori l1 bound X'(K, L_b) = 3 + 4*K + C(L_b, 2):
+    //   |a_k|+|b_k|+u_k+z_k+|w_k|+v_k <= sqrt(2) + 1 + 1/2 + 1 < 4 per mode.
+    m.X_bound = Ival::exact(static_cast<double>(2 + 1 + 4 * K + static_cast<int>(m.mb_idx.size())));
 
     Ival one = Ival::exact(1.0), half = Ival::exact(0.5), two = Ival::exact(2.0);
     // 1. ZeroCone(1)
@@ -647,6 +649,32 @@ static double certify_psd_alg3_iv(const double* y_slice, int n, const Ival& iv_s
     if (margin.lo <= 0.0)
         throw std::runtime_error("Algorithm 3 margin <= 0");
     return margin.lo;
+}
+
+static bool parse_decimal_rational(const std::string& s, int64_t& num_out, int64_t& den_out) {
+    if (s.empty()) return false;
+    size_t dot = s.find('.');
+    std::string digits;
+    int64_t den = 1;
+    if (dot == std::string::npos) {
+        digits = s;
+    } else {
+        digits = s.substr(0, dot) + s.substr(dot + 1);
+        for (size_t i = dot + 1; i < s.size(); ++i) {
+            if (den > (INT64_MAX / 10)) return false;
+            den *= 10;
+        }
+    }
+    if (digits.empty()) return false;
+    int64_t num = 0;
+    for (char ch : digits) {
+        if (ch < '0' || ch > '9') return false;
+        if (num > (INT64_MAX - (ch - '0')) / 10) return false;
+        num = num * 10 + (ch - '0');
+    }
+    num_out = num;
+    den_out = den;
+    return true;
 }
 
 int main(int argc, char** argv) {
@@ -903,6 +931,14 @@ int main(int argc, char** argv) {
 
     double sigma_up = up_sqrt(up_div(2.0, min_L));
     double dt = omp_get_wtime() - t0;
+
+    // Directed 10-decimal truncation/ceiling directly verified against exact IEEE-754 bounds
+    const double scale10 = 1e10;
+    int64_t min_L_q10 = static_cast<int64_t>(std::floor(dn_mul(min_L, scale10))) + 2;
+    while (min_L < up_div(static_cast<double>(min_L_q10), scale10)) --min_L_q10;
+    int64_t sigma_q10 = static_cast<int64_t>(std::ceil(up_mul(sigma_up, scale10))) - 2;
+    while (dn_div(static_cast<double>(sigma_q10), scale10) < sigma_up) ++sigma_q10;
+
     std::printf("\n=== INDEPENDENT C++20 HARDWARE DIRECTED-ROUNDING REPORT ===\n");
     std::printf("  Total leaves verified       : %d (optimal=%d, Farkas-infeasible=%d)\n", n_opt + n_inf, n_opt, n_inf);
     std::printf("  Min nonneg dual margin      : %.3e (>= 0)\n", min_nn);
@@ -911,13 +947,26 @@ int main(int argc, char** argv) {
     std::printf("  Min Farkas infeas. margin   : %.3e (> 0)\n", min_farkas);
     std::printf("  Worst dual residual r_hat   : %.3e\n", worst_r);
     std::printf("  Worst total penalty Pi_hat  : %.3e\n", worst_pen);
-    std::printf("  RIGOROUS CERTIFIED C_1 >=   : %.10f\n", min_L);
-    std::printf("  Implied Sidon upper bound   : sigma <= %.10f\n", sigma_up);
+    std::printf("  RIGOROUS CERTIFIED C_1a >=  : %lld.%010lld  (raw=%.17g)\n",
+                static_cast<long long>(min_L_q10 / 10000000000LL),
+                static_cast<long long>(min_L_q10 % 10000000000LL), min_L);
+    std::printf("  Implied Sidon upper bound   : sigma <= %lld.%010lld  (raw=%.17g)\n",
+                static_cast<long long>(sigma_q10 / 10000000000LL),
+                static_cast<long long>(sigma_q10 % 10000000000LL), sigma_up);
     std::printf("  Verification wall time      : %.3fs\n", dt);
 
-    if (!(min_L >= 1.36)) {
-        std::cerr << "Certified bound below 1.36!\n";
+    const std::string claim_str = (argc >= 3) ? argv[2] : "1.3602895229";
+    int64_t c_num = 0, c_den = 1;
+    if (!parse_decimal_rational(claim_str, c_num, c_den)) {
+        std::cerr << "Invalid rational claim string: " << claim_str << "\n";
         return 1;
     }
+    Ival claim_iv = Ival::from_frac(c_num, c_den);
+    if (!(min_L >= claim_iv.hi)) {
+        std::cerr << "Certified bound " << min_L << " < exact claim " << claim_str
+                  << " (claim_hi=" << claim_iv.hi << ")!\n";
+        return 1;
+    }
+    std::printf("  Claim check C_1a >= %s : PASSED!\n", claim_str.c_str());
     return 0;
 }

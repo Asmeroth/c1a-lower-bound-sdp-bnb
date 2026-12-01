@@ -152,7 +152,7 @@ def main():
                 with gzip.open(pkl_mut, "wb") as gf:
                     pickle.dump(mut_payload, gf)
                 r_py = subprocess.run(
-                    [sys.executable, os.path.join(_ROOT, "verify_c1_certificate.py"), pkl_mut, "--claim", "1.36", "--workers", "2"],
+                    [sys.executable, os.path.join(_ROOT, "verify_c1_certificate.py"), pkl_mut, "--claim", "1.3602895229", "--workers", "2"],
                     capture_output=True, text=True,
                 )
                 assert r_py.returncode != 0, f"Python verifier FAILED to reject {name}!"
@@ -163,8 +163,8 @@ def main():
                 if kind == "opt_bound":
                     res = pyv._verify_leaf_worker((0, target_lf))
                     L_cert = res[2]
-                    assert L_cert < 1.36, f"Python verifier FAILED to drop bound below 1.36 on {name}: got {L_cert}"
-                    py_reason = f"L_cert={L_cert:.4f} < 1.36 (claim fails)"
+                    assert Fraction(L_cert) < Fraction("1.3602895229"), f"Python verifier FAILED to drop bound below 1.3602895229 on {name}: got {L_cert}"
+                    py_reason = f"L_cert={L_cert:.4f} < 1.3602895229 (claim fails)"
                 else:
                     raised = False
                     py_reason = ""
