@@ -238,7 +238,7 @@ For feasible $x$, $c^\top x=d_0+r^\top x+y^\top s(x)\ge d_0-\|r\|_\infty\|x\|_1$
 
 \subsection{A-Priori Primal \texorpdfstring{$\ell_1$}{l1} Bound and Leaf Certificates}
 
-After scaling off-diagonal PSD entries by $\sqrt{2}$ in Clarabel's column-major upper-triangle representation $A x + s = b$, $s \in \mathcal{K} = \mathcal{K}_0 \times \mathcal{K}_{\ge 0} \times \prod \calQ^3 \times \prod \mathbb{S}_+^{n_r}$, every primal-feasible $x^*$ with $\Omega \le 2$ obeys a sharpened integer $\ell_1$ bound:
+After scaling off-diagonal PSD entries by $\sqrt{2}$ in Clarabel's column-major upper-triangle representation $A x + s = b$, $s \in \mathcal{K} = \mathcal{K}_0 \times \mathcal{K}_{\ge 0} \times \prod \calQ^3 \times \prod \mathbb{S}_+^{n_r} \times \mathbb{R}_+^{133}$ in the released leaf row order, every primal-feasible $x^*$ with $\Omega \le 2$ obeys a sharpened integer $\ell_1$ bound:
 \begin{lemma}[Integer A-Priori Primal Bound $X'$]\label{lem:primal_X}
 Every primal-feasible point $x^*$ of the core integer relaxation $(K, d, L_b)$ with $\Omega \le 2$ obeys
 \[
@@ -306,7 +306,7 @@ Alg.~2 + $T_g, \Omega I - T_g \succeq 0$ & $(24, 48)$ & $1.260097$ & --- & $17.2
 Unweighted Parseval + $\Omega I - T_g$ (no $Q$) & $(24, 48)$ & $1.280007$ & --- & $20.15$ \\
 Unweighted Parseval + $\Omega I - T_g$ + $Q$ & $(24, 48)$ & $1.280007$ & --- & $24.87$ \\
 Unweighted Parseval + $\Omega I - T_g$ ($B_0$) & $(16, 48)$ & $1.265900$ & $1.265811$ & $0.78$ \\
-$+ M_b, C_b - M_b \succeq 0$, $2\times 2$ var ($B_2$) & $(16, 48)$ & $1.266245$ & $1.266142$ & $2.02$ \\
+$+ M_b\succeq 0,\ C_b - M_b[1:,1:] \succeq 0$, $2\times 2$ var ($B_2$) & $(16, 48)$ & $1.266245$ & $1.266142$ & $2.02$ \\
 Tier-2 root ($B_2$, no $2\times 2$ var) & $(20, 64)$ & $1.274780$ & $1.274656$ & $5.98$ \\
 Root ($B_0$) & $(24, 64)$ & $1.280007$ & $1.279821$ & $59.88$ \\
 \bottomrule
