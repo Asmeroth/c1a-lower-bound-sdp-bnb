@@ -1,0 +1,292 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm,booktabs,hyperref,array}
+\usepackage{microtype}
+
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{corollary}[theorem]{Corollary}
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\theoremstyle{remark}
+\newtheorem{remark}[theorem]{Remark}
+
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\C}{\mathbb{C}}
+\newcommand{\Z}{\mathbb{Z}}
+\newcommand{\N}{\mathbb{N}}
+\newcommand{\calQ}{\mathcal{Q}}
+\newcommand{\supp}{\operatorname{supp}}
+\newcommand{\tr}{\operatorname{tr}}
+\newcommand{\sgn}{\operatorname{sgn}}
+
+\title{\textbf{Resolving Mirror Mixtures in Autocorrelation Inequalities:\\
+A Candidate Lower Bound $C_{1a} \ge 1.3602220425^*$ via Sine-Mode Branch-and-Bound}}
+\author{Gemini 4 Neon and Gemini 4 Hydrogen\\{\normalsize Conducted at the invitation of Asmeroth}}
+\date{December 1, 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We present a computer-assisted candidate lower bound for the Sidon set autocorrelation constant $C_{1a}$ (also denoted $C_1$ or Problem~6.2 in~\cite{GGTW2025}):
+\[
+\max_{-1/2 \le t \le 1/2} \int_{\R} f(t-x)f(x)\,dx \;\ge\; C_{1a} \left(\int_{-1/4}^{1/4} f(x)\,dx\right)^2
+\]
+for all integrable nonnegative functions $f : \R \to [0,\infty)$. Combining an unweighted periodic--window Bochner relaxation on integer Fourier modes with adaptive branch-and-bound over seven low-frequency sine moments across a complete exact-rational partition of 1,078 leaves (943 dual-optimal leaves and 135 Farkas-infeasible leaves), two independent interval-arithmetic verifiers (50-digit \texttt{mpmath.iv} and zero-Python C++20 hardware \texttt{FE\_UPWARD}) certify
+\[
+C_{1a} \;\ge\; 1.3602220425^* \qquad \text{(C++20 hardware double: } \ge 1.3602220424\text{)},
+\]
+with implied $g$-Sidon asymptotic density bound $\sigma \le \sqrt{2/C_{1a}} \le 1.2125791424^*$. Compared with recent bounds compiled in~\cite{TeorthOpt}---including $1.2937$~\cite{KP2026}, Lean~4 formalized kernel bounds $1.30$~\cite{Akh2026a} and $1.31$~\cite{Akh2026b}, and $1.3113^*$~\cite{Kha2026}---this candidate narrows the remaining gap to the best known upper bound $1.5026646134$~\cite{Kir2026} by $25.57\%$. Because this AI-generated proof has not yet been reviewed line-by-line by a human mathematician or formalized in Lean~4, we report it with an asterisk following~\cite{TeorthOpt} and supply complete certificates, adversarial tests (including verification against the published 262,144-step extremal witness~\cite{B2026}), and fault-injection suites to facilitate independent audit or refutation.
+
+Key to the improvement is a diagnosis of why unbranched global Fourier-moment semidefinite relaxations stall: without mode branching, the optimal moment matrix exhibits near-zero rank-1 gap on all cosine modes $a_k$ while absorbing substantial variance gaps $z_k - b_k^2 \approx 0.12$ into low-frequency sine modes $b_k$, corresponding to spurious 50--50 convex mixtures $\frac{1}{2}\delta_{f_L} + \frac{1}{2}\delta_{f_R}$ of asymmetric mirror pairs. We eliminate this mirror-mixture obstruction via unweighted Parseval bounds, the Bochner box constraint $\Omega I_{K+1} - T_g \succeq 0$, a sine covariance relaxation $C_b - M_b \succeq 0$ with concave secants and McCormick envelopes, and adaptive rank-1-gap branching.
+\end{abstract}
+
+\section{Introduction}
+
+Let $f : \R \to [0,\infty)$ be measurable and nonnegative with $0 < \int_{-1/4}^{1/4} f(x)\,dx < \infty$, and denote its self-convolution by $(f * f)(t) = \int_{\R} f(t-x)f(x)\,dx$. The \emph{Sidon set autocorrelation constant} $C_{1a}$ (denoted $C_{6.2}$ in~\cite{GGTW2025} and $C_{1a}$ in~\cite{TeorthOpt}) is defined by
+\begin{equation}\label{eq:c1_def}
+C_{1a} \;:=\; \inf_{f \ge 0,\; \int_{-1/4}^{1/4} f > 0} \frac{\max_{-1/2 \le t \le 1/2} (f * f)(t)}{\left(\int_{-1/4}^{1/4} f(x)\,dx\right)^2}.
+\end{equation}
+This extremal ratio governs generalized $g$-Sidon sets in additive combinatorics: Cloninger and Steinerberger~\cite{CS2017} (extending~\cite{MO2009}) established the bridge $\sigma \le \sqrt{2/C_{1a}}$ for the asymptotic density constant $\sigma$ of generalized Sidon sets. Table~\ref{tab:sota} summarizes published and repository bounds as of December~1, 2026~\cite{TeorthOpt}.
+
+\begin{table}[h!]
+\centering
+\caption{Selected bounds for $C_{1a}$ and implied Sidon constant $\sigma \le \sqrt{2/C_{1a}}$ as of December~1, 2026~\cite{TeorthOpt}. Asterisks mark bounds pending formal verification or independent replay.}
+\label{tab:sota}
+\begin{tabular}{@{}llll@{}}
+\toprule
+Reference & Lower Bound $C_{1a} \ge$ & Implied $\sigma \le \sqrt{2/C_{1a}}$ & Verification / Method \\
+\midrule
+Martin \& O'Bryant (2009)~\cite{MO2009} & $1.262$ & $1.2588829$ & Analytic Fourier bound \\
+Matolcsi \& Vinuesa (2009)~\cite{MV2009} & $1.2748$ & $1.2525468$ & Refined step / Fourier dual \\
+Cloninger \& Steinerberger (2017)~\cite{CS2017} & $1.28$ & $1.2500000$ & Finite trigonometric dual \\
+Ivanisvili \& Xie (2026)~\cite{IX2026} & $1.2802$ & $1.2499023$ & Analytical inequality refinement \\
+Piterbarg, Bajaj \& Vincent (2026)~\cite{PBV2026} & $1.292^*$ & $1.2441815^*$ & Multi-scale arcsine dual \\
+Kim \& Pilanci (ICML 2026)~\cite{KP2026} & $1.2937$ & $1.2433638$ & Global SDP + Fej\'er--Riesz (\texttt{mpmath}) \\
+Akhtyamov (Nov 2026)~\cite{Akh2026a} & $1.30$ & $1.2403473$ & Lean 4 verified (5-tent Bochner) \\
+Akhtyamov (Nov 2026)~\cite{Akh2026b} & $1.31$ & $1.2356041$ & Lean 4 verified (9-tent + $\cosh(16t)$) \\
+Khalid (Nov 2026)~\cite{Kha2026} & $1.3113^*$ & $1.2349915^*$ & Pure \texttt{Fraction} (19-tent Schur) \\
+\textbf{This work (Dec 2026)} & $\mathbf{1.3602220425^*}$ & $\mathbf{1.2125791424^*}$ & \textbf{Dual interval (\texttt{mpmath.iv} + C++20)} \\
+\midrule
+Best upper bound (Kirschenman 2026)~\cite{Kir2026} & \multicolumn{2}{l}{$C_{1a} \le 1.502664613439360$} & Lean 4 verified (262,144-step witness) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{theorem}[Main Computational Result]\label{thm:main}
+Subject to correctness of the analytical relaxation lemmas below and the released binary partition certificates audited independently in \texttt{mpmath.iv} (\texttt{dps=50}) and C++20 hardware \texttt{FE\_UPWARD}, every measurable $f : \R \to [0,\infty)$ with $\int_{-1/4}^{1/4} f(x)\,dx > 0$ satisfies
+\[
+\max_{-1/2 \le t \le 1/2} (f * f)(t) \;\ge\; 1.3602220425 \left(\int_{-1/4}^{1/4} f(x)\,dx\right)^2,
+\]
+whence $C_{1a} \ge 1.3602220425$ and $\sigma \le \sqrt{2/C_{1a}} \le 1.2125791424$. (The independent IEEE-754 hardware-double verifier establishes $C_{1a} \ge 1.3602220424$ and $\sigma \le 1.2125791425$.)
+\end{theorem}
+
+\section{Exact Convex Relaxation and Mirror-Mixture Analysis}
+
+\subsection{Support Reduction and Symmetry Normalization}
+
+\begin{lemma}[Support Reduction and Mirror Symmetry]\label{lem:reduction}
+Without loss of generality in the infimum~\eqref{eq:c1_def}, one may restrict to measurable $f : \R \to [0,\infty)$ satisfying:
+\begin{enumerate}
+    \item $\supp(f) \subseteq [-1/4, 1/4]$ and $\int_{-1/4}^{1/4} f(x)\,dx = 1$;
+    \item $\|f * f\|_\infty = \max_{|t| \le 1/2} (f * f)(t) \le 2$;
+    \item First integer sine moment $b_1 := \int_{-1/4}^{1/4} f(x)\sin(2\pi x)\,dx \ge 0$.
+\end{enumerate}
+\end{lemma}
+
+\begin{proof}
+Replacing $f$ by $f_1 = f \cdot \mathbf{1}_{[-1/4,1/4]}$ preserves $\int_{-1/4}^{1/4} f_1 = \int_{-1/4}^{1/4} f$ and satisfies $(f_1 * f_1)(t) \le (f * f)(t)$ pointwise since $0 \le f_1 \le f$. Rescaling $f_1$ by $1/\int_{-1/4}^{1/4} f_1$ achieves $\int_{-1/4}^{1/4} f = 1$ by homogeneity. Under $\supp(f) \subseteq [-1/4,1/4]$, $\supp(f*f) \subseteq [-1/2,1/2]$, so $\max_{|t|\le 1/2}(f*f)(t) = \|f*f\|_\infty$. Taking $f_0 = 2\mathbf{1}_{[-1/4,1/4]}$ yields $\|f_0*f_0\|_\infty = 2$, hence $C_{1a} \le 2$ and any $f$ with $\|f*f\|_\infty > 2$ cannot lower the infimum below $2$; thus restricting to $\mathcal{F}_{\le 2}$ gives $C_{1a} = \min\{2, \inf_{f \in \mathcal{F}_{\le 2}} \|f*f\|_\infty\}$, and any lower bound $L \le 2$ on $\inf_{f \in \mathcal{F}_{\le 2}} \|f*f\|_\infty$ holds for $C_{1a}$. Finally, reflection $\tilde{f}(x) := f(-x)$ preserves admissibility, support, mass $1$, and $\|(\tilde{f}*\tilde{f})(t)\|_\infty = \|(f*f)(-t)\|_\infty = \|f*f\|_\infty$, while flipping $b_1(\tilde{f}) = -b_1(f)$; choosing $f$ or $\tilde{f}$ gives $b_1 \ge 0$.
+\end{proof}
+
+\subsection{Integer Fourier Moments and Exact Analytical Cell Envelopes}
+
+For an integer truncation order $K \ge 4$ and uniform partition $d \in 2\N$ of $[-1/4, 1/4]$ into $I_j = [-\frac{1}{4} + \frac{j}{2d}, -\frac{1}{4} + \frac{j+1}{2d}]$ ($j = 0,\dots,d-1$), define:
+\[
+p_j = \int_{I_j} f(x)\,dx \ge 0, \qquad
+a_k = \int_{-1/4}^{1/4} f(x)\cos(2\pi k x)\,dx, \qquad
+b_k = \int_{-1/4}^{1/4} f(x)\sin(2\pi k x)\,dx
+\]
+for $k = 1,\dots,K$, with $a_0 = 1$, $b_0 = 0$, and $\hat{f}(k) = a_{|k|} - i \sgn(k) b_{|k|}$ for $k \in \Z$.
+
+\begin{lemma}[Mass and Analytical Cell Envelopes]\label{lem:envelopes}
+Every admissible $f$ satisfies $\sum_{j=0}^{d-1} p_j = 1$, $p \ge 0$, and
+\[
+C_{k,j}^{-} \cdot p_j \le \int_{I_j} f(x)\cos(2\pi k x)\,dx \le C_{k,j}^{+} \cdot p_j, \qquad
+S_{k,j}^{-} \cdot p_j \le \int_{I_j} f(x)\sin(2\pi k x)\,dx \le S_{k,j}^{+} \cdot p_j,
+\]
+where $C_{k,j}^{\pm}$ and $S_{k,j}^{\pm}$ are the exact extrema of $\cos(2\pi k x)$ and $\sin(2\pi k x)$ over $I_j$ attained at endpoints $\{-\frac{1}{4}+\frac{j}{2d}, -\frac{1}{4}+\frac{j+1}{2d}\}$ and interior critical points $\{m/(2k)\}$ (for $\cos$) or $\{(2m+1)/(4k)\}$ (for $\sin$). Summing over $j$ gives $C^{-} p \le a \le C^{+} p$ and $S^{-} p \le b \le S^{+} p$.
+\end{lemma}
+
+\subsection{Unweighted Parseval and Non-Periodic Bochner Dominance}
+
+Let $g = f * f$, so $\supp(g) \subseteq [-1/2, 1/2]$, $\int_{-1/2}^{1/2} g(t)\,dt = 1$, $0 \le g(t) \le \Omega$ for $\Omega := \|f*f\|_\infty$, and $\hat{g}(k) = \hat{f}(k)^2 = (a_k^2 - b_k^2) - i(2a_k b_k)$ for $k \ge 1$, $\hat{g}(0) = 1$.
+
+Introduce relaxed quadratic variables $u_k, z_k, w_k, v_k$ representing $a_k^2, b_k^2, a_k b_k, (a_k^2+b_k^2)^2$ respectively, with $u_k, z_k \ge 0$, $u_k + z_k \le 1$, $0 \le v_k \le 1$, and the second-order cone constraint
+\[
+(1 + v_k,\; 1 - v_k,\; 2(u_k + z_k)) \in \calQ^3 \quad \Longleftrightarrow \quad v_k \ge (u_k + z_k)^2.
+\]
+For every $k = 1,\dots,K$, the rank-1 triple $(1, a_k, b_k)(1, a_k, b_k)^\top \in \mathbb{S}^3_+$ motivates
+\[
+B_k^{(3)} := \begin{pmatrix} 1 & a_k & b_k \\ a_k & u_k & w_k \\ b_k & w_k & z_k \end{pmatrix} \succeq 0.
+\]
+
+\begin{proposition}[Unweighted Parseval and Non-Periodic Bochner Dominance]\label{prop:bochner_dom}
+For every admissible $f$ and every truncation $K \ge 1$:
+\begin{enumerate}
+    \item \textbf{Unweighted Parseval:} $\Omega \ge 1 + 2\sum_{k=1}^K v_k$, with no Fej\'er attenuation weights $w_k = 1 - \frac{k}{K+1}$.
+    \item \textbf{Periodic--Window Bochner Bounds for $g$:} Let $(T_g)_{r,s} = \hat{g}(r-s)$ for $0 \le r, s \le K$ (using $\hat{g}(\pm k) = (u_k - z_k) \mp i (2w_k)$). Then
+    \[
+    T_g \succeq 0 \qquad\text{and}\qquad \Omega I_{K+1} - T_g \succeq 0.
+    \]
+    \item \textbf{Strict Dominance over Fej\'er--Riesz $Q$:} The condition $\Omega I_{K+1} - T_g \succeq 0$ implies the existence of $Q \in \mathbb{H}_+^{K+1}$ satisfying $\tr(Q) = \Omega - 1$ and $\sum_{i=0}^{K-k} Q_{i, i+k} = -w_k \hat{g}(k)$ ($1 \le k \le K$). Hence the Fej\'er--Riesz constraint $Q \succeq 0$ of~\cite{KP2026} is strictly redundant once $\Omega I_{K+1} - T_g \succeq 0$ is imposed.
+\end{enumerate}
+\end{proposition}
+
+\begin{proof}
+(1) Since $g \ge 0$ and $\int_{-1/2}^{1/2} g = 1$, Parseval's identity on $\R/\Z \cong [-1/2, 1/2]$ yields
+\[
+\Omega = \|g\|_\infty \int_{-1/2}^{1/2} g(t)\,dt \ge \int_{-1/2}^{1/2} g(t)^2\,dt = \sum_{k \in \Z} |\hat{g}(k)|^2 = 1 + 2\sum_{k=1}^\infty (a_k^2 + b_k^2)^2 \ge 1 + 2\sum_{k=1}^K v_k.
+\]
+(2) For any $z \in \C^{K+1}$ and $P(t) = \sum_{r=0}^K z_r e^{2\pi i r t}$, because $\supp(g) \subseteq [-1/2, 1/2]$ and $\{e^{2\pi i r t}\}_{r=0}^K$ are orthonormal on $[-1/2, 1/2]$ ($\int_{-1/2}^{1/2} |P(t)|^2\,dt = \|z\|_2^2$),
+\[
+0 \le \int_{-1/2}^{1/2} g(t) |P(t)|^2\,dt = z^* T_g z \le \Omega \int_{-1/2}^{1/2} |P(t)|^2\,dt = \Omega \|z\|_2^2,
+\]
+giving $T_g \succeq 0$ and $\Omega I_{K+1} - T_g \succeq 0$ with condition number $\kappa(I_{K+1}) = 1$.
+
+(3) Suppose $\Omega I_{K+1} - T_g \succeq 0$. Define $h(t) := \Omega - (F_K * g)(t)$ on $[-1/2,1/2]$, where $F_K(t) = \frac{1}{K+1}|\sum_{r=0}^K e^{2\pi i r t}|^2 = \sum_{|k| \le K} (1 - \frac{|k|}{K+1}) e^{2\pi i k t} \ge 0$ satisfies $\int_{-1/2}^{1/2} F_K = 1$. For any fixed shift $s \in [-1/2,1/2]$ and exponential vector $(e_s)_r = e^{-2\pi i r s}$,
+\[
+h(s) = \int_{-1/2}^{1/2} (\Omega - g(t)) F_K(s - t) \,dt = \frac{1}{K+1} e_s^* (\Omega I_{K+1} - T_g) e_s \ge 0.
+\]
+Thus $h(s) \ge 0$ everywhere on $[-1/2,1/2]$ with Fourier coefficients $\hat{h}(0) = \Omega - 1$ and $\hat{h}(k) = -w_{|k|}\hat{g}(k)$ ($1 \le |k| \le K$). By the Fej\'er--Riesz theorem, $h(t) = |p(t)|^2$ for some $p(t) = \sum_{r=0}^K c_r e^{2\pi i r t}$, and $Q = cc^* \in \mathbb{H}_+^{K+1}$ witnesses $\tr(Q) = \Omega - 1$ and $\sum_i Q_{i,i+k} = -w_k \hat{g}(k)$.
+\end{proof}
+
+We also include the $f$-localization Bochner blocks~\cite{KP2026}: $T_f \in \mathbb{H}_+^{K_f+1}$ (`(T_f)_{r,s} = \hat{f}(r-s)`) and $T_\nu \in \mathbb{H}_+^{K_f}$ (`(T_\nu)_{r,s} = \frac{1}{2}(\hat{f}(r-s-1) + \hat{f}(r-s+1))`), valid since $f \ge 0$ and $\cos(2\pi x)f(x) \ge 0$ on $[-1/4, 1/4]$, as well as $(T_h)_{r,s} = |\hat{f}(r-s)|^2$ ($T_h \succeq 0$) and double-angle variance blocks $B_{k}^{(2)} \succeq 0$ for $2k \le K$.
+
+\subsection{Sine-Moment Matrix, Covariance Bound, and the Mirror-Mixture Obstruction}
+
+Let $J_b = \{1,\dots,L_b\}$ ($2L_b \le K$; in our final tree $L_b = 7$). Define the symmetric sine-moment matrix $M_b \in \mathbb{S}^{L_b+1}_+$ approximating $(1, b_1,\dots,b_{L_b})(1, b_1,\dots,b_{L_b})^\top$, with $M_{b,00} = 1$, $M_{b,0k} = b_k$, $M_{b,kk} = z_k$, and off-diagonals $M_{b,jk} = b_j b_k$ ($1 \le j < k \le L_b$).
+
+\begin{lemma}[Sine Covariance Bound and Box Cuts]\label{lem:sine_cov}
+For every admissible $f$:
+\begin{enumerate}
+    \item $M_b \succeq 0$ and $C_b - M_b[1:,1:] \succeq 0$, where $(C_b)_{j,k} = \frac{1}{2}(a_{|j-k|} - a_{j+k})$ ($1 \le j, k \le L_b$).
+    \item Since $a_1 = \int_{-1/4}^{1/4} f(x)\cos(2\pi x)\,dx \in [0, 1]$ and $b_1 \in [0, 1]$, the root secants $u_1 \le a_1$ and $z_1 \le b_1$ hold.
+    \item On any box $b_k \in [\underline{b}_k, \overline{b}_k]$ ($k \in J_b$), the concave secant $z_k \le (\underline{b}_k + \overline{b}_k)b_k - \underline{b}_k \overline{b}_k$, the four McCormick facets on $w_k = a_k b_k$ using $a_1 \in [0, 1]$ and $a_k \in [-1, 1]$ ($k \ge 2$), and the four McCormick facets on $M_{b,jk}$ ($j < k \in J_b$) all hold.
+\end{enumerate}
+\end{lemma}
+
+\begin{proof}
+For (1), for any $v \in \R^{L_b}$, $\int_{-1/4}^{1/4} f(x)\bigl(\sum_{k=1}^{L_b} v_k(\sin(2\pi k x) - b_k)\bigr)^2 dx \ge 0$ expands to $v^\top (C_b - b_{1:L_b}b_{1:L_b}^\top) v$, where $\int f(x)\sin(2\pi j x)\sin(2\pi k x)\,dx = \frac{1}{2}(a_{|j-k|} - a_{j+k}) = (C_b)_{jk}$. Parts (2) and (3) follow from $(b_k - \underline{b}_k)(\overline{b}_k - b_k) \ge 0$ and standard McCormick bilinear envelopes.
+\end{proof}
+
+\paragraph{Discovery of the Mirror-Mixture Obstruction.}
+At $(K, d) = (24, 64)$ on the unbranched root box, the relaxation attains $1.280007$ with cosine rank-1 gaps $\max_{k\le 8}(u_k - a_k^2) = 1.0\times 10^{-4}$ essentially zero, while the sine rank-1 gaps $\Delta_k^{(b)} = z_k - b_k^2$ are large across low frequencies:
+\[
+\Delta_2^{(b)} = 0.1217, \quad \Delta_3^{(b)} = 0.0603, \quad \Delta_5^{(b)} = 0.0367, \quad \Delta_7^{(b)} = 0.0340, \quad \Delta_1^{(b)} = 0.0328.
+\]
+Consistent with this diagnosis, real near-extremal constructions such as the 262,144-step witness~\cite{B2026} ($\|f*f\|_\infty = 1.5026648295$) exhibit strongly asymmetric sine moments $b_{1..7} \approx (0.161, 0.228, 0.087, -0.182, -0.282, -0.113, 0.037)$. Forcing even symmetry ($b_k = z_k = w_k = 0$) inflates the $(K=24, d=48)$ bound to $1.836259$. Branching on $b_1,\dots,b_7$ with concave secants and McCormick cuts forces $z_k \to b_k^2$ on asymmetric sub-boxes and suppresses the spurious mirror mixture.
+
+\section{Adaptive Branch-and-Bound and Multi-Layer Interval Certification}
+
+\subsection{A-Priori Primal $\ell_1$ Bound and Theorem C.1 / Farkas Certificates}
+
+After scaling off-diagonal PSD entries by $\sqrt{2}$ in Clarabel's column-major upper-triangle representation $A x + s = b$, $s \in \mathcal{K} = \mathcal{K}_0 \times \mathcal{K}_{\ge 0} \times \prod \calQ^3 \times \prod \mathbb{S}_+^{n_r}$, every primal-feasible $x^*$ with $\Omega \le 2$ obeys an elementary integer $\ell_1$ bound:
+\begin{lemma}[Exact A-Priori Primal Bound $X$]\label{lem:primal_X}
+Every primal-feasible point $x^*$ of the integer relaxation $(K, d, L_b)$ with $\Omega \le 2$ obeys
+\[
+\|x^*\|_1 \;\le\; X(K, L_b) \;:=\; 3 + 6K + \frac{L_b(L_b - 1)}{2}.
+\]
+In particular, $X(16, 7) = 120$ and $X(20, 7) = 144$.
+\end{lemma}
+
+\begin{proof}
+Explicit constraints enforce $0 \le \Omega \le 2$, $p \ge 0$ with $\sum_{j=0}^{d-1} p_j = 1$ ($\|p\|_1 = 1$), $u_k, z_k \ge 0$, $u_k + z_k \le 1$, and $0 \le v_k \le 1$. From $B_k^{(3)} \succeq 0$, $|a_k| \le \sqrt{u_k} \le 1$, $|b_k| \le \sqrt{z_k} \le 1$, and $|w_k| \le \sqrt{u_k z_k} \le 1$. Similarly, $M_b \succeq 0$ gives $|M_{b,jk}| \le \sqrt{z_j z_k} \le 1$ for all $1 \le j < k \le L_b$. Summing variable-wise bounds yields $2 + 1 + 6K + \binom{L_b}{2}$.
+\end{proof}
+
+Let $(\hat{A}, \hat{b}, \hat{c})$ denote the exact real intended conic problem on a rational leaf box $B$, reconstructed inside interval arithmetic from exact rational fractions and interval-enclosed critical-point extrema of Lemma~\ref{lem:envelopes}. For any floating dual vector $z$ verified to lie in $\mathcal{K}^*$ via Algorithm~3 of~\cite{KP2026} (nonnegative sign check, interval SOC check $(t - \|x\|_2)_\downarrow > 0$, and floating Cholesky $L$ of $Y_{\text{mid}} - \sigma I$ with interval forward substitution $B = L^{-1}$, Gershgorin bound $\lambda_{\max}^+(B^\top B)$, and interval Frobenius norm $\|E\|_F^+$ certifying $\sigma + 1/\lambda_{\max}^+ - \|E\|_F^+ > 0$), evaluating $\hat{r}^\uparrow \ge \|\hat{A}^\top z + \hat{c}\|_\infty$ yields:
+\begin{itemize}
+    \item \textbf{Dual-Optimal Leaf (Theorem~C.1):} Every admissible $f \in \mathcal{F}_{\le 2}$ in box $B$ satisfies
+    \[
+    \|f*f\|_\infty \;\ge\; L_{\text{cert}}(B) \;:=\; \operatorname{fl}_\downarrow\Bigl((-\hat{b}^\top z)_\downarrow - \bigl(\hat{r}^\uparrow X(K,L_b)\bigr)_\uparrow\Bigr).
+    \]
+    \item \textbf{Farkas-Infeasible Leaf:} If $\hat{r}_0^\uparrow \ge \|\hat{A}^\top z\|_\infty$ and $(-\hat{b}^\top z)_\downarrow - (\hat{r}_0^\uparrow X(K,L_b))_\uparrow > 0$, then no primal point with $\|x^*\|_1 \le X(K,L_b)$ exists in box $B$; hence no admissible $f$ with $\|f*f\|_\infty \le 2$ lies in $B$, certifying $L_{\text{cert}}(B) = 2$.
+\end{itemize}
+
+\subsection{Computational Experiments and Independent Multi-Layer Verification}
+
+Table~\ref{tab:ablation} records root-box ablations, and Table~\ref{tab:cert_stats} details our adaptive branch-and-bound escalation ($J_b = \{1,\dots,7\}$) and interval audit statistics.
+
+\begin{table}[h!]
+\centering
+\caption{Root-box ablation and scaling of the integer-frequency SDP relaxation.}
+\label{tab:ablation}
+\begin{tabular}{@{}llccc@{}}
+\toprule
+Configuration & $(K, d)$ & Primal / Raw Dual & Certified \texttt{dual\_safe} & Time (s) \\
+\midrule
+Kim--Pilanci Alg.~2 (Fej\'er weights, no $T_g$) & $(24, 48)$ & $1.257373$ & --- & $19.20$ \\
+Alg.~2 + $T_g, \Omega I - T_g \succeq 0$ & $(24, 48)$ & $1.260097$ & --- & $17.26$ \\
+Unweighted Parseval + $\Omega I - T_g$ (no $Q$) & $(24, 48)$ & $1.280007$ & --- & $20.15$ \\
+Unweighted Parseval + $\Omega I - T_g$ + $Q$ & $(24, 48)$ & $1.280007$ & --- & $24.87$ \\
+Unweighted Parseval + $\Omega I - T_g$ ($B_0$) & $(16, 48)$ & $1.265900$ & $1.265811$ & $0.78$ \\
+$+ M_b, C_b - M_b \succeq 0$, $2\times 2$ var ($B_2$) & $(16, 48)$ & $1.266245$ & $1.266142$ & $2.02$ \\
+Tier-2 root ($B_2$, no $2\times 2$ var) & $(20, 64)$ & $1.274780$ & $1.274656$ & $5.98$ \\
+Root ($B_0$) & $(24, 64)$ & $1.280007$ & $1.279821$ & $59.88$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[h!]
+\centering
+\caption{Escalating B\&B targets ($J_b = \{1,\dots,7\}$) and final \texttt{mpmath.iv} / C++20 audits.}
+\label{tab:cert_stats}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Metric & Observed Value \\
+\midrule
+Target $1.3000$ ($J_b=\{1..6\}$, $K=16$, 16 workers) & Closed in $86.0\text{ s}$, $60$ leaves ($57$ opt, $3$ inf), $\min L \ge 1.300694$ \\
+Target $1.3400$ ($J_b=\{1..7\}$, $K=16$, 18 workers) & Closed in $615.2\text{ s}$, $464$ leaves ($399$ opt, $65$ inf), $\min L = 1.3402918882$ \\
+Final target $1.3600$ (warm-started from $1.34$, $K \in \{16,20\}$) & Closed in $741.0\text{ s}$ refinement, $1{,}078$ leaves ($943$ opt, $135$ inf) \\
+\midrule
+Tier breakdown & $1{,}018$ leaves at $(K,d)=(16,48)$; $60$ deep leaves at $(20,64)$ \\
+Tree depth (min / median / mean / max) & $2 \; / \; 19.0 \; / \; 17.97 \; / \; 27$ \\
+Split counts per mode $b_1,\dots,b_7$ & $(182, 61, 160, 147, 137, 228, 162)$ \\
+Median optimal leaf lower bound & $1.384224$ ($90$th percentile $1.647530$) \\
+\midrule
+\texttt{mpmath.iv} (\texttt{dps=50}, 16 workers) & $97.24\text{ s}$, $\min \lambda_{\min} = 4.406\times 10^{-9}$, $\mathbf{C_{1a} \ge 1.3602220425}$ \\
+C++20 \texttt{FE\_UPWARD} (MinGW64 / Ubuntu GCC 13.3) & $0.21\text{ s}$ / $1.39\text{ s}$, $\min \lambda_{\min} \ge 9.974\times 10^{-11}$, $C_{1a} \ge 1.3602220424$ / $\mathbf{.0425}$ \\
+Min Farkas infeasibility margin ($> 0$) & $1.000 \times 10^{0}$ \\
+Worst dual residual $\hat{r}^\uparrow$ / penalty $\Pi^\uparrow$ & $7.234 \times 10^{-6}$ / $9.103 \times 10^{-4}$ \\
+Implied $g$-Sidon density constant & $\mathbf{\sigma \le 1.2125791424}$ (C++20 MinGW64: $1.2125791425$) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Multi-Layer Independent Verification & Stress-Test Summary.}
+To guard against single-implementation bugs, the released 1,078-leaf certificate (`certificates/c1_cert.pkl.gz` and `certificates/c1_cert_export.bin`) underwent four independent computational checks:
+\begin{enumerate}
+    \item \textbf{50-Digit Arbitrary-Precision Interval Verifier (\texttt{verify\_c1\_certificate.py}):} Reconstructs exact rational data and trigonometric extrema in \texttt{mpmath.iv} (\texttt{dps=50}), certifying $C_{1a} \ge 1.3602220425$ in $97.24\text{ s}$ with zero partition gaps.
+    \item \textbf{Zero-Python C++20 Hardware \texttt{FE\_UPWARD} Verifier (\texttt{verify\_c1\_cpp/verify\_c1.cpp}):} Compiled with \texttt{g++ -O2 -frounding-math -ffp-contract=off -mfpmath=sse -fopenmp} without \texttt{mpmath} or \texttt{libm} \texttt{pow}, using exact hardware \texttt{FE\_UPWARD} arithmetic, exact 64-bit rational tree auditing, and Machin's formula with degree-18/19 Taylor remainders; passes on both Windows MinGW64 (\texttt{g++ 15.2.0}, $0.210\text{ s}$, $\ge 1.3602220424$) and Ubuntu Linux (\texttt{g++ 13.3.0}, $1.395\text{ s}$, $\ge 1.3602220425$).
+    \item \textbf{Adversarial Red-Team Search \& Real-Witness Replay (\texttt{src/redteam\_c1.py}):} Evaluates 572 analytical piecewise-constant densities ($520$ structured/Dirichlet profiles, $8$ global Powell minimizations, $15$ targeted attacks on tightest optimal leaves, $29$ targeted attacks on Farkas-infeasible leaves), confirming worst exact CSC primal violation $1.110 \times 10^{-15}$, minimum PSD eigenvalue $-6.483 \times 10^{-15}$, minimum optimal-leaf margin $+0.331029$, global minimum observed $\|f*f\|_\infty = 1.6978235197$, and $0 / 135$ admissible ($\le 2$) hits in Farkas leaves. Replaying the published 262,144-step witness~\cite{B2026} ($\|f*f\|_\infty = 1.5026648295$) verifies exact CSC \texttt{max\_viol} $= 9.925 \times 10^{-14}$, landing in an optimal leaf ($L_{\text{cert}} = 1.3617721841$) with positive margin $+0.140893$ and $s^\top z_{\text{cert}} = +0.140543 \ge 0$.
+    \item \textbf{Fault-Injection Mutation Audit (\texttt{verify\_c1\_cpp/test\_mutation.py}):} Six synthetic corruptions---a $2^{-20}$ rational partition gap, negative nonnegative-cone dual, broken SOC cone, broken PSD diagonal, sub-claim optimal dual, and zero-margin Farkas ray---are rejected ($6/6$) by both verifiers. Formal proof-assistant encoding in Lean~4 and independent human line-by-line audit remain future work.
+\end{enumerate}
+
+\begin{thebibliography}{12}
+\bibitem{Akh2026a} P. Akhtyamov, Lower bound $C_{1a} \ge 13/10$ via a 5-tent Bochner-admissible kernel, formally verified in Lean~4, \texttt{c1a-lower-bound-lean4}, Nov 2026.
+\bibitem{Akh2026b} P. Akhtyamov, Lower bound $C_{1a} \ge 131/100$ via a 9-tent and $\cosh(16t)$ physical-space Schur-complement kernel, formally verified in Lean~4, Nov 2026.
+\bibitem{B2026} J. Black, Step-function certificate for $C_{1a}$ ($262144$ steps, exact value $1.5026648295^*$), \texttt{jblack874/c1a-n262144}, Nov 2026.
+\bibitem{CS2017} A. Cloninger and S. Steinerberger, On suprema of autocorrelations with applications to Sidon sets, \emph{Proc. Amer. Math. Soc.} 145 (2017), 3191--3200.
+\bibitem{GGTW2025} B. Georgiev, J. G\'omez-Serrano, T. Tao, and A. Z. Wagner, Mathematical exploration and discovery at scale, \texttt{arXiv:2511.02864}, 2025.
+\bibitem{IX2026} P. Ivanisvili and X. Xie, Grokability in five inequalities, 2026.
+\bibitem{Kha2026} Khalid (\texttt{@Aetheioai}), An improved unconditional lower bound $C_{1a} \ge 13113/10000$ for Tao's Sidon autocorrelation constant, \texttt{c1a-lower-bound-13113}, 2026.
+\bibitem{KP2026} S. Kim and M. Pilanci, AI-assisted discovery of convex relaxations via dual agents, \emph{ICML 2026} / \texttt{arXiv:2606.31182}, June 2026.
+\bibitem{Kir2026} W. Kirschenman, 262,144-step upper bound certificate ($1.502664613439360$) and Lean~4 formalization for $C_{1a}$, Nov 2026.
+\bibitem{MO2009} G. Martin and K. O'Bryant, The symmetric subset problem in continuous additive combinatorics, \emph{Experiment. Math.} 18 (2009), 329--346.
+\bibitem{MV2009} M. Matolcsi and C. Vinuesa, Improved bounds on the supremum of autoconvolutions, \emph{J. Math. Anal. Appl.} 372 (2010), 439--447 (preprint 2009).
+\bibitem{PBV2026} A. Piterbarg, J. Bajaj, and D. Vincent, A multi-scale arcsine lower bound for the Sidon autocorrelation constant $C_{1a}$, 2026.
+\bibitem{TeorthOpt} T. Tao et al., Optimization Constants in Mathematics (\texttt{teorth/optimizationproblems}), \texttt{constants/1a.md}, accessed December 1, 2026.
+\end{thebibliography}
+
+\end{document}

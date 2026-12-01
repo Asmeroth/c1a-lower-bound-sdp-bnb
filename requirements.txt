@@ -1,0 +1,10 @@
+# Minimal dependencies for standalone verification (`verify_c1_certificate.py`):
+numpy>=1.26
+scipy>=1.11
+mpmath>=1.3
+
+# Additional dependencies required only to regenerate certificates or run CVXPY/Red-Team audits:
+clarabel>=0.7
+cvxpy>=1.4
+
+# Note: `verify_c1_cpp/verify_c1.cpp` has ZERO Python/library dependencies (C++20 STL + OpenMP only).

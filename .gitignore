@@ -1,0 +1,19 @@
+# Python environments, caches, and scratch files
+.pylibs/
+__pycache__/
+*.py[cod]
+*.log
+
+# Compiled binaries and LaTeX build artifacts
+*.exe
+*.o
+*.out
+verify_c1_cpp/verify_c1
+paper/*.aux
+paper/*.log
+paper/*.out
+paper/*.toc
+
+# Optional intermediate B&B checkpoints
+certificates/c1_cert_134.pkl.gz
+certificates/c1_cert_136.pkl.gz
