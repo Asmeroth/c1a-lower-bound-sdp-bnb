@@ -201,6 +201,21 @@ def positive_definite(triangle, n):
                 a[k][j] = a[k][j] - mult * a[k][i]
 
 
+def coupled_norm_cap(K, sum_t):
+    """Bound the primal l1 norm for the released seven-mode sine block."""
+    # Each of the seven z_j occurs in six pairs, and |M_jk| <= (z_j + z_k)/2.
+    mb_off_diagonal = 3 * sum_t
+    return (
+        2                       # Omega
+        + 1                     # sum p
+        + (2 * K * sum_t).sqrt()  # sum (|a| + |b|)
+        + sum_t                 # sum (u + z)
+        + sum_t / 2             # sum |w|
+        + HALF                  # sum v
+        + mb_off_diagonal       # sum |M_jk| over 1 <= j < k <= 7
+    )
+
+
 def verify(K, d, box, ray, raw):
     base, cones = model(K, d)
     extra = cuts(box)
@@ -230,7 +245,7 @@ def verify(K, d, box, ray, raw):
     require(lower > (0 if ray else TARGET), "leaf threshold")
     # Sum v <= 1/2, sum (u+z) <= sqrt(K/2) by the SOC and Parseval.
     sum_t = (arb(K) / 2).sqrt()
-    norm_cap = arb(7) / 2 + (2 * K * sum_t).sqrt() + arb(9) / 2 * sum_t
+    norm_cap = coupled_norm_cap(K, sum_t)
     tighter = (intercept - norm_cap * r).lower()
     require(
         tighter > (0 if ray else arb(136041920271) / 100000000000),

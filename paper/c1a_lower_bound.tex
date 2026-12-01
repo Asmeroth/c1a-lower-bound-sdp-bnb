@@ -210,6 +210,32 @@ Positive gaps persist on the finite tree. For example, the normalized densities 
 
 \section{Adaptive Branch-and-Bound and Multi-Layer Interval Certification}
 
+\subsection{From a density to the released cone rows}
+For a leaf with tier $(K,d)$, the primal vector in column order is
+\[
+ x=(\Omega,p,a,b,u,z,w,v,m),\qquad m=(M_{b,jk})_{1\le j<k\le7}
+\]
+with $m$ in lexicographic order, $p=(p_0,\ldots,p_{d-1})$, and each intervening Fourier block indexed by $1\le k\le K$. Thus $x$ has $1+d+6K+21$ real coordinates. Lemma~\ref{lem:reduction} supplies a reflected unit-mass density. Assign $p,a,b$ by integration on the cells and window, set $\Omega=\sup(f*f)$, and take
+\[
+ (u_k,z_k,w_k,v_k)=(a_k^2,b_k^2,a_kb_k,(a_k^2+b_k^2)^2),\qquad M_{b,jk}=b_jb_k.
+\]
+Here $p$ lies in the probability simplex, $0\le\Omega\le2$, $a_1,b_1\in[0,1]$, and $|a_k|,|b_k|\le1$. Unit mass gives $u_k+z_k=|\hat f(k)|^2\le1$, hence $0\le u_k,z_k,v_k\le1$, $|w_k|\le1/2$ and $|M_{b,jk}|\le1$. At each rational split choose a closed child containing the first seven sine moments. The resulting leaf box contains these moments, including when a moment equals a split point.
+
+\paragraph{Row order and validity.} Write row $i$ as a slack $s_i(x)=\beta_i+\sum_q D_{iq}x_q$, so $A=-D$ and the right-hand side is $\beta$. The following list gives the serialized order for both released tiers. Within an indexed group, indices increase.
+\begin{enumerate}
+\item The zero cone contains $\sum_j p_j-1$. The first nonnegative block contains the entries of $p$, then $\Omega,2-\Omega$, then $(u_k,z_k,1-u_k-z_k,v_k,1-v_k)$ for each $k$. Next come $b_1,b_1-z_1,a_1-u_1,\Omega-1-2\sum_kv_k$, followed by the four vectors $a-C^-p,C^+p-a,b-S^-p,S^+p-b$. These slacks follow from the ranges above, reflection, the root secants, Parseval and the cell envelopes.
+\item For each $k$ take the Lorentz triple $(1+v_k,1-v_k,2(u_k+z_k))$. Then take all $B_k^{(3)}$ in order. The exact assignment gives equality in the Lorentz inequality and a rank-one PSD matrix for each $k$.
+\item Next take $M_b$, $C_b-M_b[1:,1:]$, $T_f$, $T_\nu$, $T_g$, and $\Omega I-T_g$. Their positivity follows respectively from the moment outer product, sine covariance, and the Gram integrals with weights $f,\cos(2\pi x)f,g,\Omega-g$ on their respective windows. For each Hermitian block $H$ use the real matrix $\left(\begin{smallmatrix}\Re H&-\Im H\\ \Im H&\Re H\end{smallmatrix}\right)$. For every resulting real PSD block of size $n$, enumerate its upper triangle by column, top to diagonal, multiplying each off-diagonal entry by $\sqrt2$. This gives $n(n+1)/2$ rows and preserves the trace inner product.
+\item The last nonnegative block contains the box cuts. For each $j=1,\ldots,7$ with endpoints $\ell_j,h_j$, take $b_j-\ell_j,h_j-b_j,(\ell_j+h_j)b_j-\ell_jh_j-z_j$, the four cuts for $w_j$, then four for each $M_{b,jk}$ with $k=j+1,\ldots,7$. For a product $Z=XY$ on $[l,h]\times[L,H]$ the four slacks are $\epsilon(Z-\gamma Y-\delta X+\gamma\delta)$ with $(\gamma,\delta,\epsilon)=(l,L,1),(h,H,1),(l,H,-1),(h,L,-1)$ in this order. They are nonnegative for the exact products, with factors $(a_j,b_j)$ or $(b_j,b_k)$, respectively. The 133 appended rows consist of $7(3+4)+4\binom72$ slacks.
+\end{enumerate}
+Thus each normalized density yields a feasible point of at least one leaf, with its true objective as the first coordinate.
+
+\paragraph{Dual array and residual.} In the little-endian \texttt{C1CERT01} export, each leaf records its rational box, leaf type and tier, a generator estimate \texttt{dual\_safe}, and the length and binary64 entries of \texttt{z\_proj}. Write $y$ for that last array, interpreted as exact dyadic numbers. Its entries multiply the slacks above, one per scalar row. The two tiers $(16,48)$ and $(20,64)$ have respectively 2720 and 4024 base rows, hence array lengths 2853 and 4157. The zero-cone multiplier is free. The other slices must lie in the corresponding nonnegative, Lorentz or PSD dual cones, with PSD off-diagonals divided by $\sqrt2$ when reconstructing a matrix. For $c=e_\Omega$ on a lower-bound leaf or $c=0$ on a Farkas leaf, the constant term and residual components are
+\[
+ d_0=-\sum_i\beta_i y_i,\qquad r_q=c_q-\sum_iD_{iq}y_i\quad(q\text{ in the column order of }x).
+\]
+For feasible $x$, $c^\top x=d_0+r^\top x+y^\top s(x)\ge d_0-\|r\|_\infty\|x\|_1$. The replays recompute these quantities from the rows and $y$. The stored generator estimate serves only as metadata. The interval checks certify these finite inequalities and the rational partition. The implication for measurable functions uses the preceding analytical assignment.
+
 \subsection{A-Priori Primal \texorpdfstring{$\ell_1$}{l1} Bound and Leaf Certificates}
 
 After scaling off-diagonal PSD entries by $\sqrt{2}$ in Clarabel's column-major upper-triangle representation $A x + s = b$, $s \in \mathcal{K} = \mathcal{K}_0 \times \mathcal{K}_{\ge 0} \times \prod \calQ^3 \times \prod \mathbb{S}_+^{n_r}$, every primal-feasible $x^*$ with $\Omega \le 2$ obeys a sharpened integer $\ell_1$ bound:
@@ -244,13 +270,24 @@ For the released tiers ($L_b=7$), put $t_k=u_k+z_k$ and $S=\sum_{k=1}^K t_k$. Th
 \[
 \sum_{1\le j<k\le7}|M_{b,jk}|\le\sum_{1\le j<k\le7}\frac{z_j+z_k}{2}=3\sum_{j=1}^7 z_j\le3S.
 \]
-Adding the bounds $\Omega\le2$, $\|p\|_1=1$, and $\sum_k v_k\le1/2$ yields
-\[
-\|x\|_1\le\frac72+\sqrt{2KS}+\frac92 S
-\le X''(K):=\frac72+\sqrt{2K\sqrt{K/2}}+\frac92\sqrt{K/2}.
-\]
+Summing once per primal coordinate block gives
+\begin{align*}
+\|x\|_1 &\le \underbrace{2}_{\Omega}+\underbrace{1}_{p}
+ +\underbrace{\sqrt{2KS}}_{a,b}+\underbrace{S}_{u,z}
+ +\underbrace{S/2}_{w}+\underbrace{1/2}_{v}+\underbrace{3S}_{m}\\
+ &=\frac72+\sqrt{2KS}+\frac92 S
+ \le X''(K):=\frac72+\sqrt{2K\sqrt{K/2}}+\frac92\sqrt{K/2}.
+\end{align*}
+The coefficient $9/2$ includes the $3S$ contribution of the 21 distinct off-diagonal variables in $m$.
 
-The independent replay (\texttt{verify\_c1\_arb.py}) reads the same exported binary tree, checks the rational partition, and reconstructs its conic rows using 256-bit Arb ball arithmetic. It checks positive definiteness by symmetric interval elimination with strictly positive pivots. With $X'$ the smallest certified leaf lower bound was approximately $1.360289522993579245$, and all 135 Farkas margins were positive. With $X''$ the smallest lower bound was approximately $1.360419202715575017$, and all 135 Farkas margins remained positive. This separate Arb replay therefore gives $C_{1a}\ge1.36041920271$ with $X''$. The common threshold of the original \texttt{mpmath.iv} and C++20 replays with $X'$ is $1.36028952297$.
+The independent replay (\texttt{verify\_c1\_arb.py}) reads the same exported binary tree, checks the rational partition, and reconstructs its conic rows using 256-bit Arb ball arithmetic. It checks positive definiteness by symmetric interval elimination with strictly positive pivots. With $X'$ the smallest certified leaf lower bound was approximately $1.360289522993579245$, and all 135 Farkas margins were positive. With $X''$ the smallest lower bound was approximately $1.360419202715575017$, and all 135 Farkas margins remained positive. The common threshold of the original \texttt{mpmath.iv} and C++20 replays with $X'$ is $1.36028952297$.
+
+\begin{corollary}[Separate Arb certificate with the coupled norm bound]
+The 256-bit Arb replay with $X''$ gives $C_{1a}\ge1.36041920271$.
+\end{corollary}
+\begin{proof}
+Each ordinary lower endpoint exceeds $136041920271/10^{11}$. Each Farkas lower endpoint is strictly positive. The leaf cover and the density assignment above give the result for $\Omega\le2$. Larger objectives satisfy the same threshold, and Lemma~\ref{lem:reduction} restores the original function class.
+\end{proof}
 
 \subsection{Computational Experiments and Independent Multi-Layer Verification}
 

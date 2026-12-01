@@ -91,6 +91,8 @@ The original replay passed the same decimal threshold on **Windows MinGW64 (`g++
 
 Requires `numpy`, `scipy`, and `mpmath` (`pip install numpy scipy mpmath`). The Python verifier and exporter use `pickle`. Load certificates from trusted sources only.
 
+On Windows, if `python.exe` opens the Microsoft Store, try `py -3 --version` or use the full path to an installed interpreter in PowerShell. Use the same interpreter for `-m pip install numpy scipy mpmath` and the `-O` command below.
+
 ```bash
 python3 -O verify_c1_certificate.py certificates/c1_cert.pkl.gz --claim 1.36028952297 --workers 16
 ```
@@ -112,6 +114,7 @@ The independent verifier rebuilds the cone constraints in 256-bit ball arithmeti
 
 ```bash
 python3 -m pip install python-flint==0.9.0
+python3 -m unittest test_verify_c1_arb
 python3 -O verify_c1_arb.py certificates/c1_cert_export.bin
 ```
 

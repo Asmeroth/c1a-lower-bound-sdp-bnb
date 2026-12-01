@@ -79,6 +79,8 @@ g++ -O2 -frounding-math -ffp-contract=off -mfpmath=sse -fopenmp -std=c++20 verif
 python3 -O verify_c1_certificate.py certificates/c1_cert.pkl.gz --claim 1.36028952297 --workers 16
 ```
 
+Windows 上若 `python.exe` 指向 Microsoft Store 占位入口，请用 `py -3 --version` 确认已安装的解释器，或在 PowerShell 中用 `& '完整路径\python.exe'` 调用它。用同一解释器运行 `-m pip install numpy scipy mpmath`，再运行上面的 `-O` 命令。安装了 `python-flint` 的解释器也可运行下方的 Arb 验证器。
+
 实测输出（`120.89s`，`python -O`，16 进程）：
 - `RIGOROUS CERTIFIED C_1a >=  : 1.36028952299  (raw=1.360289522993579)`
 - `Implied Sidon upper bound   : sigma <= 1.2125490656  (raw=1.2125490655664239)`
@@ -90,6 +92,7 @@ python3 -O verify_c1_certificate.py certificates/c1_cert.pkl.gz --claim 1.360289
 
 ```bash
 python3 -m pip install python-flint==0.9.0
+python3 -m unittest test_verify_c1_arb
 python3 -O verify_c1_arb.py certificates/c1_cert_export.bin
 ```
 
